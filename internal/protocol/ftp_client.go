@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"ftpgo/internal/model"
@@ -20,15 +21,56 @@ import (
 	"github.com/jlaffaye/ftp"
 )
 
+const ftpIdleIOTimeout = 30 * time.Second
+
 type ftpLogWriter struct {
-	mu      sync.Mutex
-	buf     bytes.Buffer
-	session string
-	proto   string
-	sink    LogSink
+	mu         sync.Mutex
+	buf        bytes.Buffer
+	session    string
+	proto      string
+	sink       LogSink
+	inList     atomic.Bool
+	listLines  atomic.Int64
+	lastEmitMs atomic.Int64
+	onProgress func(int)
+}
+
+func (w *ftpLogWriter) beginList(onProgress func(int)) {
+	w.mu.Lock()
+	w.buf.Reset()
+	w.onProgress = onProgress
+	w.mu.Unlock()
+	w.listLines.Store(0)
+	w.lastEmitMs.Store(time.Now().UnixMilli())
+	w.inList.Store(true)
+}
+
+func (w *ftpLogWriter) endList() {
+	w.inList.Store(false)
+	w.mu.Lock()
+	w.buf.Reset()
+	w.onProgress = nil
+	w.mu.Unlock()
 }
 
 func (w *ftpLogWriter) Write(p []byte) (int, error) {
+	if w.inList.Load() {
+		if nl := bytes.Count(p, []byte{'\n'}); nl > 0 {
+			total := w.listLines.Add(int64(nl))
+			nowMs := time.Now().UnixMilli()
+			last := w.lastEmitMs.Load()
+			if nowMs-last >= 150 && w.lastEmitMs.CompareAndSwap(last, nowMs) {
+				w.mu.Lock()
+				cb := w.onProgress
+				w.mu.Unlock()
+				if cb != nil {
+					cb(int(total))
+				}
+			}
+		}
+		return len(p), nil
+	}
+
 	if w.sink == nil {
 		return len(p), nil
 	}
@@ -71,15 +113,85 @@ func (w *ftpLogWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+type idleTrackedConn struct {
+	net.Conn
+	idleTimeout time.Duration
+	onClose     func()
+	closeOnce   sync.Once
+}
+
+func (c *idleTrackedConn) Read(b []byte) (int, error) {
+	if c.idleTimeout > 0 {
+		_ = c.Conn.SetReadDeadline(time.Now().Add(c.idleTimeout))
+	}
+	return c.Conn.Read(b)
+}
+
+func (c *idleTrackedConn) Write(b []byte) (int, error) {
+	if c.idleTimeout > 0 {
+		_ = c.Conn.SetWriteDeadline(time.Now().Add(c.idleTimeout))
+	}
+	return c.Conn.Write(b)
+}
+
+func (c *idleTrackedConn) Close() error {
+	var err error
+	c.closeOnce.Do(func() {
+		if c.onClose != nil {
+			c.onClose()
+		}
+		err = c.Conn.Close()
+	})
+	return err
+}
+
 type FTPClient struct {
 	opts DialOptions
 
-	mu   sync.Mutex
-	conn *ftp.ServerConn
+	mu          sync.Mutex
+	conn        *ftp.ServerConn
+	logWriter   *ftpLogWriter
+	activeConns map[net.Conn]struct{}
+	knownDirs   map[string]struct{}
 }
 
 func NewFTPClient(opts DialOptions) *FTPClient {
-	return &FTPClient{opts: opts}
+	return &FTPClient{
+		opts:        opts,
+		activeConns: make(map[net.Conn]struct{}),
+		knownDirs:   make(map[string]struct{}),
+	}
+}
+
+func (c *FTPClient) trackConn(conn net.Conn) {
+	c.mu.Lock()
+	if c.activeConns == nil {
+		c.activeConns = make(map[net.Conn]struct{})
+	}
+	c.activeConns[conn] = struct{}{}
+	c.mu.Unlock()
+}
+
+func (c *FTPClient) untrackConn(conn net.Conn) {
+	c.mu.Lock()
+	delete(c.activeConns, conn)
+	c.mu.Unlock()
+}
+
+func (c *FTPClient) abortActiveConnection() {
+	c.mu.Lock()
+	c.conn = nil
+	c.knownDirs = make(map[string]struct{})
+	conns := make([]net.Conn, 0, len(c.activeConns))
+	for conn := range c.activeConns {
+		conns = append(conns, conn)
+	}
+	c.activeConns = make(map[net.Conn]struct{})
+	c.mu.Unlock()
+
+	for _, conn := range conns {
+		_ = conn.Close()
+	}
 }
 
 func (c *FTPClient) log(level model.LogLevel, msg string) {
@@ -107,13 +219,69 @@ func (c *FTPClient) Connect(ctx context.Context) error {
 	}
 	addr := net.JoinHostPort(c.opts.Site.Host, strconv.Itoa(port))
 
+	lw := &ftpLogWriter{
+		session: c.opts.SessionID,
+		proto:   string(c.opts.Site.Protocol),
+		sink:    c.opts.LogHook,
+	}
+
+	var tlsCfg *tls.Config
+	isFTPS := c.opts.Site.Protocol == model.ProtocolFTPS ||
+		c.opts.Site.FTPSMode == model.FTPSModeExplicit ||
+		c.opts.Site.FTPSMode == model.FTPSModeImplicit
+	if isFTPS {
+		tlsCfg = &tls.Config{
+			ServerName:         c.opts.Site.Host,
+			InsecureSkipVerify: c.opts.Site.AllowInsecureTLS, //nolint:gosec // controlled by explicit user site toggle
+		}
+	}
+
+	var dialSeq atomic.Int64
+	dialer := net.Dialer{Timeout: 15 * time.Second}
+	dialFn := func(network, targetAddr string) (net.Conn, error) {
+		seq := dialSeq.Add(1)
+		dialCtx := context.Background()
+		if seq == 1 && ctx != nil {
+			dialCtx = ctx
+		}
+		rawConn, err := dialer.DialContext(dialCtx, network, targetAddr)
+		if err != nil {
+			return nil, err
+		}
+		var tracked *idleTrackedConn
+		tracked = &idleTrackedConn{
+			Conn:        rawConn,
+			idleTimeout: ftpIdleIOTimeout,
+			onClose: func() {
+				c.untrackConn(rawConn)
+			},
+		}
+		c.trackConn(rawConn)
+
+		if tlsCfg != nil {
+			if seq == 1 {
+				if c.opts.Site.FTPSMode == model.FTPSModeImplicit {
+					return tls.Client(tracked, tlsCfg), nil
+				}
+				return tracked, nil
+			}
+			// Data connections in FTPS (explicit or implicit) use TLS after PROT P.
+			return tls.Client(tracked, tlsCfg), nil
+		}
+		return tracked, nil
+	}
+
 	dialOpts := []ftp.DialOption{
 		ftp.DialWithContext(ctx),
 		ftp.DialWithTimeout(15 * time.Second),
-		ftp.DialWithForceListHidden(true),
 		ftp.DialWithTrustPasvIP(true),
+		ftp.DialWithDebugOutput(lw),
+		ftp.DialWithDialFunc(dialFn),
 	}
 
+	if c.opts.Site.ForceListHidden {
+		dialOpts = append(dialOpts, ftp.DialWithForceListHidden(true))
+	}
 	if !c.opts.Site.PassiveMode {
 		// Disable EPSV fallback when strict active/legacy PASV preference is toggled off
 		dialOpts = append(dialOpts, ftp.DialWithDisabledEPSV(true))
@@ -121,19 +289,7 @@ func (c *FTPClient) Connect(ctx context.Context) error {
 	if c.opts.Site.Charset == model.CharsetGBK {
 		dialOpts = append(dialOpts, ftp.DialWithDisabledUTF8(true))
 	}
-	if c.opts.LogHook != nil {
-		dialOpts = append(dialOpts, ftp.DialWithDebugOutput(&ftpLogWriter{
-			session: c.opts.SessionID,
-			proto:   string(c.opts.Site.Protocol),
-			sink:    c.opts.LogHook,
-		}))
-	}
-
-	if c.opts.Site.Protocol == model.ProtocolFTPS || c.opts.Site.FTPSMode == model.FTPSModeExplicit || c.opts.Site.FTPSMode == model.FTPSModeImplicit {
-		tlsCfg := &tls.Config{
-			ServerName:         c.opts.Site.Host,
-			InsecureSkipVerify: c.opts.Site.AllowInsecureTLS, //nolint:gosec // controlled by explicit user site toggle
-		}
+	if tlsCfg != nil {
 		if c.opts.Site.FTPSMode == model.FTPSModeImplicit {
 			dialOpts = append(dialOpts, ftp.DialWithTLS(tlsCfg))
 		} else {
@@ -144,6 +300,7 @@ func (c *FTPClient) Connect(ctx context.Context) error {
 	c.log(model.LogInfo, fmt.Sprintf("Connecting %s %s@%s", strings.ToUpper(string(c.opts.Site.Protocol)), c.opts.Site.Username, addr))
 	conn, err := ftp.Dial(addr, dialOpts...)
 	if err != nil {
+		c.abortActiveConnection()
 		c.log(model.LogError, "Dial failed: "+err.Error())
 		return model.NewAppError("CONNECT_FAILED", err.Error())
 	}
@@ -156,39 +313,47 @@ func (c *FTPClient) Connect(ctx context.Context) error {
 	c.log(model.LogCommand, "PASS ******")
 	if err := conn.Login(user, c.opts.Secrets.Password); err != nil {
 		_ = conn.Quit()
+		c.abortActiveConnection()
 		c.log(model.LogError, "Login failed: "+err.Error())
 		return model.NewAppError("AUTH_FAILED", err.Error())
 	}
 
 	c.mu.Lock()
 	c.conn = conn
+	c.logWriter = lw
+	c.knownDirs = make(map[string]struct{})
 	c.mu.Unlock()
 	c.log(model.LogInfo, "FTP connected")
 	return nil
 }
 
-func (c *FTPClient) serverConn() (*ftp.ServerConn, error) {
+func (c *FTPClient) serverConn() (*ftp.ServerConn, *ftpLogWriter, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.conn == nil {
-		return nil, model.NewAppError("NOT_CONNECTED", "ftp client not connected")
+		return nil, nil, model.NewAppError("NOT_CONNECTED", "ftp client not connected")
 	}
-	return c.conn, nil
+	return c.conn, c.logWriter, nil
 }
 
 func (c *FTPClient) Close() error {
 	c.mu.Lock()
 	conn := c.conn
 	c.conn = nil
+	c.logWriter = nil
+	c.knownDirs = make(map[string]struct{})
 	c.mu.Unlock()
+
+	var err error
 	if conn != nil {
-		return conn.Quit()
+		err = conn.Quit()
 	}
-	return nil
+	c.abortActiveConnection()
+	return err
 }
 
 func (c *FTPClient) Ping(ctx context.Context) error {
-	conn, err := c.serverConn()
+	conn, _, err := c.serverConn()
 	if err != nil {
 		return err
 	}
@@ -199,7 +364,11 @@ func (c *FTPClient) encode(p string) string { return EncodePath(p, c.opts.Site.C
 func (c *FTPClient) decode(p string) string { return DecodePath(p, c.opts.Site.Charset) }
 
 func (c *FTPClient) List(ctx context.Context, remotePath string) ([]model.Entry, error) {
-	conn, err := c.serverConn()
+	return c.ListWithProgress(ctx, remotePath, nil)
+}
+
+func (c *FTPClient) ListWithProgress(ctx context.Context, remotePath string, onProgress func(loaded int)) ([]model.Entry, error) {
+	conn, lw, err := c.serverConn()
 	if err != nil {
 		return nil, err
 	}
@@ -211,48 +380,94 @@ func (c *FTPClient) List(ctx context.Context, remotePath string) ([]model.Entry,
 			remotePath = "/"
 		}
 	}
+
+	start := time.Now()
+	c.log(model.LogCommand, "LIST "+remotePath)
+
+	doneCh := make(chan struct{})
+	var canceled atomic.Bool
+	if ctx != nil {
+		go func() {
+			select {
+			case <-ctx.Done():
+				canceled.Store(true)
+				c.abortActiveConnection()
+			case <-doneCh:
+			}
+		}()
+	}
+
+	if lw != nil {
+		lw.beginList(onProgress)
+	}
 	rawEntries, err := conn.List(c.encode(remotePath))
+	if lw != nil {
+		lw.endList()
+	}
+	close(doneCh)
+
+	if canceled.Load() {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, context.Canceled
+	}
 	if err != nil {
+		c.log(model.LogError, fmt.Sprintf("LIST %s failed: %v", remotePath, err))
 		return nil, err
 	}
-	entries := make([]model.Entry, 0, len(rawEntries))
+
+	type sortItem struct {
+		entry model.Entry
+		lower string
+	}
+	items := make([]sortItem, 0, len(rawEntries))
 	for _, item := range rawEntries {
 		name := c.decode(item.Name)
 		if name == "." || name == ".." || name == "" {
 			continue
 		}
-		entries = append(entries, model.Entry{
-			Name:    name,
-			Path:    path.Join(remotePath, name),
-			IsDir:   item.Type == ftp.EntryTypeFolder,
-			IsLink:  item.Type == ftp.EntryTypeLink,
-			Size:    int64(item.Size),
-			ModTime: item.Time,
-			Mode:    "",
+		items = append(items, sortItem{
+			entry: model.Entry{
+				Name:    name,
+				Path:    path.Join(remotePath, name),
+				IsDir:   item.Type == ftp.EntryTypeFolder,
+				IsLink:  item.Type == ftp.EntryTypeLink,
+				Size:    int64(item.Size),
+				ModTime: item.Time,
+				Mode:    "",
+			},
+			lower: strings.ToLower(name),
 		})
 	}
-	sort.Slice(entries, func(i, j int) bool {
-		if entries[i].IsDir != entries[j].IsDir {
-			return entries[i].IsDir
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].entry.IsDir != items[j].entry.IsDir {
+			return items[i].entry.IsDir
 		}
-		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
+		return items[i].lower < items[j].lower
 	})
+	entries := make([]model.Entry, len(items))
+	for i := range items {
+		entries[i] = items[i].entry
+	}
+
+	c.markKnownDir(remotePath)
+	c.log(model.LogResponse, fmt.Sprintf("226 Listed %d entries in %dms", len(entries), time.Since(start).Milliseconds()))
 	return entries, nil
 }
 
 func (c *FTPClient) Stat(ctx context.Context, remotePath string) (*model.Entry, error) {
-	conn, err := c.serverConn()
+	conn, _, err := c.serverConn()
 	if err != nil {
 		return nil, err
 	}
 	if remotePath == "/" || remotePath == "" {
 		return &model.Entry{Name: "/", Path: "/", IsDir: true}, nil
 	}
-	// Try direct GetEntry first; fallback to parent listing
 	enc := c.encode(remotePath)
 	if entry, err := conn.GetEntry(enc); err == nil && entry != nil {
 		return &model.Entry{
-			Name:    c.decode(entry.Name),
+			Name:    path.Base(remotePath),
 			Path:    remotePath,
 			IsDir:   entry.Type == ftp.EntryTypeFolder,
 			IsLink:  entry.Type == ftp.EntryTypeLink,
@@ -260,6 +475,39 @@ func (c *FTPClient) Stat(ctx context.Context, remotePath string) (*model.Entry, 
 			ModTime: entry.Time,
 		}, nil
 	}
+
+	// Lightweight directory/file probe without falling back to full directory LIST.
+	// Check ChangeDir BEFORE FileSize because some servers respond 213 to SIZE on directories.
+	if cwd, cwdErr := conn.CurrentDir(); cwdErr == nil {
+		if cdErr := conn.ChangeDir(enc); cdErr == nil {
+			if cwd != "" {
+				_ = conn.ChangeDir(cwd)
+			}
+			c.markKnownDir(remotePath)
+			return &model.Entry{
+				Name:  path.Base(remotePath),
+				Path:  remotePath,
+				IsDir: true,
+			}, nil
+		}
+		if size, sizeErr := conn.FileSize(enc); sizeErr == nil {
+			var modTime time.Time
+			if conn.IsGetTimeSupported() {
+				if mt, mtErr := conn.GetTime(enc); mtErr == nil {
+					modTime = mt
+				}
+			}
+			return &model.Entry{
+				Name:    path.Base(remotePath),
+				Path:    remotePath,
+				IsDir:   false,
+				Size:    size,
+				ModTime: modTime,
+			}, nil
+		}
+		return nil, osErrNotExist(remotePath)
+	}
+
 	parent := path.Dir(remotePath)
 	base := path.Base(remotePath)
 	items, err := c.List(ctx, parent)
@@ -279,15 +527,55 @@ func osErrNotExist(p string) error {
 	return fmt.Errorf("remote path does not exist: %s", p)
 }
 
+func (c *FTPClient) isKnownDir(p string) bool {
+	clean := path.Clean(p)
+	c.mu.Lock()
+	_, ok := c.knownDirs[clean]
+	c.mu.Unlock()
+	return ok
+}
+
+func (c *FTPClient) markKnownDir(p string) {
+	clean := path.Clean(p)
+	if clean == "." || clean == "" {
+		return
+	}
+	c.mu.Lock()
+	if c.knownDirs == nil {
+		c.knownDirs = make(map[string]struct{})
+	}
+	if len(c.knownDirs) > 4096 {
+		c.knownDirs = make(map[string]struct{})
+	}
+	c.knownDirs[clean] = struct{}{}
+	c.mu.Unlock()
+}
+
+func (c *FTPClient) forgetKnownPrefix(p string) {
+	clean := path.Clean(p)
+	prefix := clean + "/"
+	c.mu.Lock()
+	for k := range c.knownDirs {
+		if k == clean || strings.HasPrefix(k, prefix) {
+			delete(c.knownDirs, k)
+		}
+	}
+	c.mu.Unlock()
+}
+
 func (c *FTPClient) Mkdir(ctx context.Context, remotePath string) error {
-	conn, err := c.serverConn()
+	clean := path.Clean(remotePath)
+	if c.isKnownDir(clean) {
+		return nil
+	}
+	conn, _, err := c.serverConn()
 	if err != nil {
 		return err
 	}
 	c.log(model.LogCommand, "MKD "+remotePath)
-	parts := strings.Split(strings.Trim(remotePath, "/"), "/")
+	parts := strings.Split(strings.Trim(clean, "/"), "/")
 	cur := ""
-	if strings.HasPrefix(remotePath, "/") {
+	if strings.HasPrefix(clean, "/") {
 		cur = "/"
 	}
 	for _, part := range parts {
@@ -301,26 +589,42 @@ func (c *FTPClient) Mkdir(ctx context.Context, remotePath string) error {
 		} else {
 			cur = cur + "/" + part
 		}
-		_ = conn.MakeDir(c.encode(cur))
+		if c.isKnownDir(cur) {
+			continue
+		}
+		if mkErr := conn.MakeDir(c.encode(cur)); mkErr == nil {
+			c.markKnownDir(cur)
+		}
 	}
-	// Verify leaf directory exists; if not, surface the actual MakeDir error
-	if st, err := c.Stat(ctx, remotePath); err == nil && st.IsDir {
+	if c.isKnownDir(clean) {
 		return nil
 	}
-	return conn.MakeDir(c.encode(remotePath))
+	if st, err := c.Stat(ctx, clean); err == nil && st.IsDir {
+		c.markKnownDir(clean)
+		return nil
+	}
+	if err := conn.MakeDir(c.encode(clean)); err != nil {
+		return err
+	}
+	c.markKnownDir(clean)
+	return nil
 }
 
 func (c *FTPClient) Rename(ctx context.Context, oldPath, newPath string) error {
-	conn, err := c.serverConn()
+	conn, _, err := c.serverConn()
 	if err != nil {
 		return err
 	}
 	c.log(model.LogCommand, fmt.Sprintf("RNFR/RNTO %s -> %s", oldPath, newPath))
-	return conn.Rename(c.encode(oldPath), c.encode(newPath))
+	if err := conn.Rename(c.encode(oldPath), c.encode(newPath)); err != nil {
+		return err
+	}
+	c.forgetKnownPrefix(oldPath)
+	return nil
 }
 
 func (c *FTPClient) Remove(ctx context.Context, remotePath string, recursive bool) error {
-	conn, err := c.serverConn()
+	conn, _, err := c.serverConn()
 	if err != nil {
 		return err
 	}
@@ -328,17 +632,28 @@ func (c *FTPClient) Remove(ctx context.Context, remotePath string, recursive boo
 	enc := c.encode(remotePath)
 	st, statErr := c.Stat(ctx, remotePath)
 	if statErr == nil && st.IsDir {
+		var rmErr error
 		if recursive {
-			return conn.RemoveDirRecur(enc)
+			rmErr = conn.RemoveDirRecur(enc)
+		} else {
+			rmErr = conn.RemoveDir(enc)
 		}
-		return conn.RemoveDir(enc)
+		if rmErr == nil {
+			c.forgetKnownPrefix(remotePath)
+		}
+		return rmErr
 	}
 	if err := conn.Delete(enc); err != nil {
 		if recursive {
-			return conn.RemoveDirRecur(enc)
+			if rmErr := conn.RemoveDirRecur(enc); rmErr != nil {
+				return rmErr
+			}
+			c.forgetKnownPrefix(remotePath)
+			return nil
 		}
 		return err
 	}
+	c.forgetKnownPrefix(remotePath)
 	return nil
 }
 
@@ -347,7 +662,7 @@ func (c *FTPClient) Chmod(ctx context.Context, remotePath string, mode uint32) e
 }
 
 func (c *FTPClient) OpenRead(ctx context.Context, remotePath string, offset int64) (io.ReadCloser, error) {
-	conn, err := c.serverConn()
+	conn, _, err := c.serverConn()
 	if err != nil {
 		return nil, err
 	}
@@ -374,11 +689,11 @@ func (w *ftpPipeWriter) Close() error {
 }
 
 func (c *FTPClient) OpenWrite(ctx context.Context, remotePath string, offset int64) (io.WriteCloser, error) {
-	conn, err := c.serverConn()
+	conn, _, err := c.serverConn()
 	if err != nil {
 		return nil, err
 	}
-	if dir := path.Dir(remotePath); dir != "." && dir != "/" {
+	if dir := path.Dir(remotePath); dir != "." && dir != "/" && !c.isKnownDir(dir) {
 		_ = c.Mkdir(ctx, dir)
 	}
 	enc := c.encode(remotePath)

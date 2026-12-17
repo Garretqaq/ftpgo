@@ -26,6 +26,53 @@ func (l *LocalFSService) GetHomeDir() (string, error) {
 	return home, nil
 }
 
+func resolveDownloadsDir(home string) string {
+	if runtime.GOOS == "linux" {
+		if envDir := strings.TrimSpace(os.Getenv("XDG_DOWNLOAD_DIR")); envDir != "" {
+			return filepath.Clean(envDir)
+		}
+		if raw, err := os.ReadFile(filepath.Join(home, ".config", "user-dirs.dirs")); err == nil {
+			for _, line := range strings.Split(string(raw), "\n") {
+				line = strings.TrimSpace(line)
+				if !strings.HasPrefix(line, "XDG_DOWNLOAD_DIR=") {
+					continue
+				}
+				val := strings.TrimPrefix(line, "XDG_DOWNLOAD_DIR=")
+				val = strings.Trim(val, `"'`)
+				val = strings.ReplaceAll(val, "$HOME", home)
+				val = strings.ReplaceAll(val, "${HOME}", home)
+				if val != "" {
+					return filepath.Clean(val)
+				}
+			}
+		}
+	}
+	return filepath.Join(home, "Downloads")
+}
+
+// DefaultDownloadsDir returns the OS Downloads directory, creating it if missing or falling back to home.
+func DefaultDownloadsDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "/", err
+	}
+	downloads := resolveDownloadsDir(home)
+	if info, statErr := os.Stat(downloads); statErr == nil {
+		if info.IsDir() {
+			return downloads, nil
+		}
+		return home, nil
+	}
+	if mkErr := os.MkdirAll(downloads, 0o755); mkErr == nil {
+		return downloads, nil
+	}
+	return home, nil
+}
+
+func (l *LocalFSService) GetDownloadsDir() (string, error) {
+	return DefaultDownloadsDir()
+}
+
 func (l *LocalFSService) GetDrivesOrRoots() ([]string, error) {
 	if runtime.GOOS != "windows" {
 		return []string{"/"}, nil

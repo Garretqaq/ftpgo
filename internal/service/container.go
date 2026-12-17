@@ -3,10 +3,8 @@ package service
 import (
 	"context"
 	"sync"
-
 	"time"
 
-	"ftpgo/internal/editor"
 	"ftpgo/internal/model"
 	"ftpgo/internal/protocol"
 	"ftpgo/internal/session"
@@ -16,6 +14,87 @@ import (
 	"github.com/egoist/mygo"
 )
 
+type logBatcher struct {
+	mu      sync.Mutex
+	buf     []model.LogEntry
+	stopCh  chan struct{}
+	wg      sync.WaitGroup
+	stopped bool
+	emit    func(model.LogEntryBatch)
+}
+
+func newLogBatcher(emit func(model.LogEntryBatch)) *logBatcher {
+	lb := &logBatcher{
+		buf:    make([]model.LogEntry, 0, 64),
+		stopCh: make(chan struct{}),
+		emit:   emit,
+	}
+	lb.wg.Add(1)
+	go lb.loop()
+	return lb
+}
+
+func (lb *logBatcher) push(entry model.LogEntry) {
+	var flush []model.LogEntry
+	lb.mu.Lock()
+	if lb.stopped {
+		lb.mu.Unlock()
+		return
+	}
+	lb.buf = append(lb.buf, entry)
+	if len(lb.buf) >= 64 {
+		flush = lb.buf
+		lb.buf = make([]model.LogEntry, 0, 64)
+	}
+	lb.mu.Unlock()
+
+	if len(flush) > 0 && lb.emit != nil {
+		lb.emit(model.LogEntryBatch{Entries: flush})
+	}
+}
+
+func (lb *logBatcher) flush() {
+	lb.mu.Lock()
+	if len(lb.buf) == 0 {
+		lb.mu.Unlock()
+		return
+	}
+	batch := lb.buf
+	lb.buf = make([]model.LogEntry, 0, 64)
+	lb.mu.Unlock()
+
+	if lb.emit != nil {
+		lb.emit(model.LogEntryBatch{Entries: batch})
+	}
+}
+
+func (lb *logBatcher) loop() {
+	defer lb.wg.Done()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-lb.stopCh:
+			lb.flush()
+			return
+		case <-ticker.C:
+			lb.flush()
+		}
+	}
+}
+
+func (lb *logBatcher) stop() {
+	lb.mu.Lock()
+	if lb.stopped {
+		lb.mu.Unlock()
+		return
+	}
+	lb.stopped = true
+	close(lb.stopCh)
+	lb.mu.Unlock()
+	lb.wg.Wait()
+}
+
 // AppContainer wires all domain managers and MyGo window references together.
 type AppContainer struct {
 	DataDir     string
@@ -24,11 +103,11 @@ type AppContainer struct {
 	KnownHosts  *store.KnownHostsStore
 	Sessions    *session.Manager
 	Transfer    *transfer.Engine
-	Editor      *editor.Manager
 	OnRebuildUI func(lang string)
 
-	winMu sync.RWMutex
-	win   *mygo.Window
+	logBatcher *logBatcher
+	winMu      sync.RWMutex
+	win        *mygo.Window
 }
 
 func NewAppContainer(dataDir string) (*AppContainer, error) {
@@ -40,8 +119,7 @@ func NewAppContainer(dataDir string) (*AppContainer, error) {
 		}
 	}
 
-	kr := store.NewOSKeyring()
-	siteStore := store.NewSiteStore(dataDir, kr)
+	siteStore := store.NewSiteStore(dataDir)
 	settingsStore := store.NewSettingsStore(dataDir)
 	knownHosts := store.NewKnownHostsStore(dataDir)
 
@@ -57,6 +135,10 @@ func NewAppContainer(dataDir string) (*AppContainer, error) {
 		KnownHosts: knownHosts,
 	}
 
+	c.logBatcher = newLogBatcher(func(batch model.LogEntryBatch) {
+		emitToWindow(c.Window(), EventLogBatch, batch)
+	})
+
 	var sessMgr *session.Manager
 	keepAlive := time.Duration(cfg.KeepAliveSeconds) * time.Second
 	sessMgr = session.NewManager(session.Options{
@@ -67,7 +149,10 @@ func NewAppContainer(dataDir string) (*AppContainer, error) {
 			emitToWindow(c.Window(), EventSessionState, ev)
 		},
 		OnLog: func(entry model.LogEntry) {
-			emitToWindow(c.Window(), EventLogEntry, entry)
+			c.logBatcher.push(entry)
+		},
+		OnDirProgress: func(ev model.DirLoadProgressEvent) {
+			emitToWindow(c.Window(), EventDirLoadProgress, ev)
 		},
 		OnHostKey: func(ctx context.Context, prompt model.HostKeyPrompt) (bool, error) {
 			return sessMgr.PromptHostKeyViaChannel(ctx, func(p model.HostKeyPrompt) {
@@ -87,24 +172,6 @@ func NewAppContainer(dataDir string) (*AppContainer, error) {
 			emitToWindow(c.Window(), EventTransferConflict, prompt)
 		},
 	})
-
-	edMgr, err := editor.NewManager(editor.Options{
-		AutoUpload: func() bool {
-			s, err := c.Settings.Load()
-			if err != nil {
-				return true
-			}
-			return s.AutoUploadOnSave
-		},
-		Remote: sessMgr,
-		OnEvent: func(ev model.EditorSyncEvent) {
-			emitToWindow(c.Window(), EventEditorChanged, ev)
-		},
-	})
-	if err != nil {
-		return nil, err
-	}
-	c.Editor = edMgr
 
 	return c, nil
 }
@@ -136,7 +203,7 @@ func (c *AppContainer) Shutdown() {
 	if c.Sessions != nil {
 		c.Sessions.CloseAll()
 	}
-	if c.Editor != nil {
-		c.Editor.CleanupAll()
+	if c.logBatcher != nil {
+		c.logBatcher.stop()
 	}
 }

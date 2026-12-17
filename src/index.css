@@ -230,3 +230,87 @@ select,
     transition: none;
   }
 }
+
+/* Built-in CodeMirror Text Editor */
+.ftpgo-cm-host .cm-editor {
+  height: 100%;
+  outline: none;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.ftpgo-cm-host .cm-editor.cm-focused {
+  outline: none;
+}
+
+.ftpgo-cm-host .cm-gutters {
+  background-color: var(--bg-sidebar);
+  color: var(--text-muted);
+  border-right: 1px solid var(--border-color);
+}
+
+.ftpgo-cm-host .cm-activeLineGutter {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.ftpgo-cm-host .cm-activeLine {
+  background-color: rgba(37, 123, 255, 0.05);
+}
+
+html.dark .ftpgo-cm-host .cm-activeLine {
+  background-color: rgba(255, 255, 255, 0.04);
+}
+
+.ftpgo-cm-host .cm-panels {
+  background-color: var(--bg-sidebar);
+  color: var(--text-primary);
+  border-color: var(--border-color);
+}
+
+.ftpgo-cm-host .cm-panel.cm-search {
+  padding: 6px 10px;
+  font-size: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ftpgo-cm-host .cm-panel.cm-search input,
+.ftpgo-cm-host .cm-panel.cm-search button,
+.ftpgo-cm-host .cm-panel.cm-search label {
+  font-size: 12px;
+}
+
+.ftpgo-cm-host .cm-textfield {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 3px 8px;
+  outline: none;
+}
+
+.ftpgo-cm-host .cm-textfield:focus {
+  border-color: var(--primary);
+}
+
+.ftpgo-cm-host .cm-button {
+  background-image: none;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+
+.ftpgo-cm-host .cm-button:hover {
+  background-color: var(--bg-hover);
+}
+
+.ftpgo-cm-host .cm-panel.cm-search [name="close"] {
+  color: var(--text-secondary);
+  cursor: pointer;
+}

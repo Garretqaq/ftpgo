@@ -18,9 +18,8 @@ export interface AppSettings {
   language: string;
   maxConcurrency: number;
   defaultConflictAction: ConflictAction;
+  defaultDownloadDir: string;
   showHiddenFiles: boolean;
-  externalEditorPath: string;
-  autoUploadOnSave: boolean;
   keepAliveSeconds: number;
   windowBounds: WindowBounds;
 }
@@ -41,13 +40,11 @@ export interface ConflictPrompt {
   targetStat: FileStatInfo;
 }
 
-export interface EditorSyncEvent {
-  editId: string;
+export interface DirLoadProgressEvent {
   sessionId: string;
-  remotePath: string;
-  fileName: string;
-  syncStatus: string;
-  message?: string;
+  path: string;
+  loaded: number;
+  done: boolean;
 }
 
 export interface Entry {
@@ -101,6 +98,10 @@ export interface LogEntry {
   message: string;
 }
 
+export interface LogEntryBatch {
+  entries: LogEntry[];
+}
+
 export type LogLevel = string;
 
 export interface MenuActionEvent {
@@ -118,9 +119,36 @@ export interface PreviewResult {
 
 export type ProtocolType = string;
 
+export interface RemoteDirPage {
+  path: string;
+  totalCount: number;
+  matchCount: number;
+  offset: number;
+  items: Entry[];
+  fromCache: boolean;
+  loadElapsedMs: number;
+}
+
+export interface RemoteDirQuery {
+  sessionId: string;
+  path: string;
+  forceRefresh: boolean;
+  filter: string;
+  showHidden: boolean;
+  sortField: string;
+  sortDir: string;
+  offset: number;
+  limit: number;
+}
+
 export interface SavePickerOptions {
   title: string;
   defaultName: string;
+}
+
+export interface SaveTextResult {
+  size: number;
+  modTime: string;
 }
 
 export interface SessionInfo {
@@ -164,6 +192,7 @@ export interface SiteConfig {
   defaultLocalDir: string;
   defaultRemoteDir: string;
   maxConcurrency: number;
+  forceListHidden?: boolean;
   lastConnectedAt?: string;
   credentialRef?: string;
   hasPassword: boolean;
@@ -185,6 +214,7 @@ export type TransferDirection = string;
 
 export interface TransferProgressBatch {
   tasks: TransferTask[];
+  removedIds?: string[];
 }
 
 export type TransferStatus = string;
@@ -223,6 +253,7 @@ export const SiteService = {
   deleteGroup: bind<[string], void>("SiteService.DeleteGroup", (id: string) => [id]),
   deleteSite: bind<[string], void>("SiteService.DeleteSite", (id: string) => [id]),
   exportSites: bind<[string[], string], void>("SiteService.ExportSites", (siteIDs: string[], filePath: string) => [siteIDs, filePath]),
+  getSiteSecrets: bind<[string], SiteSecrets>("SiteService.GetSiteSecrets", (siteID: string) => [siteID]),
   importSites: bind<[string], SiteConfig[]>("SiteService.ImportSites", (filePath: string) => [filePath]),
   listSites: bind<[], SiteBundle>("SiteService.ListSites", () => []),
   saveGroup: bind<[SiteGroup], SiteGroup>("SiteService.SaveGroup", (group: SiteGroup) => [group]),
@@ -231,22 +262,27 @@ export const SiteService = {
 } as const;
 
 export const SessionService = {
+  cancelRemoteList: bind<[string], void>("SessionService.CancelRemoteList", (sessionID: string) => [sessionID]),
   chmod: bind<[string, string[], string], void>("SessionService.Chmod", (sessionID: string, paths: string[], octalMode: string) => [sessionID, paths, octalMode]),
   connect: bind<[string, SiteSecrets], SessionInfo | null>("SessionService.Connect", (siteID: string, overrideSecrets: SiteSecrets) => [siteID, overrideSecrets]),
   createFile: bind<[string, string], void>("SessionService.CreateFile", (sessionID: string, remotePath: string) => [sessionID, remotePath]),
   delete: bind<[string, string[]], void>("SessionService.Delete", (sessionID: string, paths: string[]) => [sessionID, paths]),
   disconnect: bind<[string], void>("SessionService.Disconnect", (sessionID: string) => [sessionID]),
+  invalidateRemoteDir: bind<[string, string], void>("SessionService.InvalidateRemoteDir", (sessionID: string, remotePath: string) => [sessionID, remotePath]),
   listRemoteDir: bind<[string, string], Entry[]>("SessionService.ListRemoteDir", (sessionID: string, remotePath: string) => [sessionID, remotePath]),
   mkdir: bind<[string, string], void>("SessionService.Mkdir", (sessionID: string, remotePath: string) => [sessionID, remotePath]),
+  queryRemoteDir: bind<[RemoteDirQuery], RemoteDirPage>("SessionService.QueryRemoteDir", (query: RemoteDirQuery) => [query]),
   quickConnect: bind<[SiteConfig, SiteSecrets], SessionInfo | null>("SessionService.QuickConnect", (site: SiteConfig, secrets: SiteSecrets) => [site, secrets]),
   reconnect: bind<[string], void>("SessionService.Reconnect", (sessionID: string) => [sessionID]),
   rename: bind<[string, string, string], void>("SessionService.Rename", (sessionID: string, oldPath: string, newPath: string) => [sessionID, oldPath, newPath]),
+  resolveRemoteSelection: bind<[string, string, string, boolean, string[]], string[]>("SessionService.ResolveRemoteSelection", (sessionID: string, remotePath: string, filter: string, showHidden: boolean, excludePaths: string[]) => [sessionID, remotePath, filter, showHidden, excludePaths]),
   respondHostKey: bind<[string, boolean], void>("SessionService.RespondHostKey", (promptID: string, trust: boolean) => [promptID, trust]),
 } as const;
 
 export const LocalFSService = {
   createFile: bind<[string], void>("LocalFSService.CreateFile", (filePath: string) => [filePath]),
   delete: bind<[string[]], void>("LocalFSService.Delete", (paths: string[]) => [paths]),
+  getDownloadsDir: bind<[], string>("LocalFSService.GetDownloadsDir", () => []),
   getDrivesOrRoots: bind<[], string[]>("LocalFSService.GetDrivesOrRoots", () => []),
   getHomeDir: bind<[], string>("LocalFSService.GetHomeDir", () => []),
   listLocalDir: bind<[string], Entry[]>("LocalFSService.ListLocalDir", (dirPath: string) => [dirPath]),
@@ -271,11 +307,10 @@ export const TransferService = {
 } as const;
 
 export const EditorService = {
-  discardTempEdit: bind<[string], void>("EditorService.DiscardTempEdit", (editID: string) => [editID]),
-  openWithExternalEditor: bind<[string, string, string], string>("EditorService.OpenWithExternalEditor", (sessionID: string, remotePath: string, appPath: string) => [sessionID, remotePath, appPath]),
+  readLocalPreview: bind<[string], PreviewResult>("EditorService.ReadLocalPreview", (localPath: string) => [localPath]),
   readRemotePreview: bind<[string, string], PreviewResult>("EditorService.ReadRemotePreview", (sessionID: string, remotePath: string) => [sessionID, remotePath]),
-  saveRemoteText: bind<[string, string, string, string, boolean], void>("EditorService.SaveRemoteText", (sessionID: string, remotePath: string, content: string, expectedModTime: string, force: boolean) => [sessionID, remotePath, content, expectedModTime, force]),
-  uploadEditedTempFile: bind<[string], void>("EditorService.UploadEditedTempFile", (editID: string) => [editID]),
+  saveLocalText: bind<[string, string, string, boolean], SaveTextResult>("EditorService.SaveLocalText", (localPath: string, content: string, expectedModTime: string, force: boolean) => [localPath, content, expectedModTime, force]),
+  saveRemoteText: bind<[string, string, string, string, boolean], SaveTextResult>("EditorService.SaveRemoteText", (sessionID: string, remotePath: string, content: string, expectedModTime: string, force: boolean) => [sessionID, remotePath, content, expectedModTime, force]),
 } as const;
 
 export const AppService = {
@@ -298,7 +333,8 @@ export const events = {
   sessionState: event<SessionStateEvent>("session:state"),
   sessionHostkey: event<HostKeyPrompt>("session:hostkey"),
   logEntry: event<LogEntry>("log:entry"),
-  editorChanged: event<EditorSyncEvent>("editor:changed"),
+  logBatch: event<LogEntryBatch>("log:batch"),
+  dirLoadProgress: event<DirLoadProgressEvent>("dir:load_progress"),
   fileDrop: event<FileDropPayload>("file:drop"),
   menuAction: event<MenuActionEvent>("menu:action"),
 } as const;

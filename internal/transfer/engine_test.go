@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -29,6 +30,7 @@ type memRemoteFS struct {
 	activeOpen  atomic.Int32
 	maxObserved atomic.Int32
 	failWrites  atomic.Int32
+	statCalls   atomic.Int32
 	writeDelay  time.Duration
 }
 
@@ -74,6 +76,7 @@ func (c *memClient) List(_ context.Context, remotePath string) ([]model.Entry, e
 	return out, nil
 }
 func (c *memClient) Stat(_ context.Context, remotePath string) (*model.Entry, error) {
+	c.fs.statCalls.Add(1)
 	c.fs.mu.Lock()
 	defer c.fs.mu.Unlock()
 	if c.fs.dirs[remotePath] {
@@ -280,6 +283,69 @@ func TestTransferEngine_ConcurrencyLimit_And_RecursiveUploadDownload(t *testing.
 	got, err := os.ReadFile(filepath.Join(dlTarget, "bundle", "nested", "d.txt"))
 	if err != nil || len(got) != 4096 {
 		t.Fatalf("downloaded nested file mismatch: err=%v len=%d", err, len(got))
+	}
+}
+
+func TestTransferEngine_NoRedundantStat_And_EnqueueDownloadAsync(t *testing.T) {
+	fs := newMemRemoteFS()
+	fs.mu.Lock()
+	fs.dirs["/batch"] = true
+	fs.dirs["/batch/sub"] = true
+	for i := 0; i < 30; i++ {
+		p := fmt.Sprintf("/batch/sub/f_%02d.txt", i)
+		fs.files[p] = &memRemoteFile{data: []byte("payload"), modTime: time.Now()}
+	}
+	fs.mu.Unlock()
+
+	var removedIDs []string
+	var remMu sync.Mutex
+	eng := transfer.NewEngine(transfer.Options{
+		Factory:          memFactory{fs: fs},
+		ThrottleInterval: 20 * time.Millisecond,
+		OnProgress: func(b model.TransferProgressBatch) {
+			if len(b.RemovedIDs) > 0 {
+				remMu.Lock()
+				removedIDs = append(removedIDs, b.RemovedIDs...)
+				remMu.Unlock()
+			}
+		},
+	})
+	defer eng.Stop()
+
+	dial := protocol.DialOptions{
+		SessionID: "tab-async",
+		Site:      model.SiteConfig{ID: "site-async", Protocol: model.ProtocolSFTP, MaxConcurrency: 3},
+	}
+
+	dlTarget := t.TempDir()
+	scanTask, err := eng.EnqueueDownloadAsync(dial, []string{"/batch"}, dlTarget, model.ConflictOverwrite)
+	if err != nil {
+		t.Fatalf("EnqueueDownloadAsync failed: %v", err)
+	}
+
+	waitUntil(t, 5*time.Second, func() bool {
+		tasks := eng.ListTasks()
+		if len(tasks) != 30 {
+			return false
+		}
+		for _, tk := range tasks {
+			if tk.Status != model.TransferCompleted {
+				return false
+			}
+		}
+		return true
+	}, "all 30 async downloaded tasks completed and scan placeholder removed")
+
+	// Only 1 top-level Stat on "/batch" should occur; child files reuse List metadata
+	if sc := fs.statCalls.Load(); sc != 1 {
+		t.Fatalf("expected exactly 1 Stat call for 30-file directory download, got %d", sc)
+	}
+
+	remMu.Lock()
+	foundRemoved := len(removedIDs) == 1 && removedIDs[0] == scanTask.ID
+	remMu.Unlock()
+	if !foundRemoved {
+		t.Fatalf("expected scanTask %s to be emitted in RemovedIDs, got %v", scanTask.ID, removedIDs)
 	}
 }
 

@@ -62,13 +62,14 @@ type SiteConfig struct {
 	DefaultLocalDir  string       `json:"defaultLocalDir"`
 	DefaultRemoteDir string       `json:"defaultRemoteDir"`
 	MaxConcurrency   int          `json:"maxConcurrency"`
+	ForceListHidden  bool         `json:"forceListHidden,omitempty"`
 	LastConnectedAt  *time.Time   `json:"lastConnectedAt,omitempty"`
 	CredentialRef    string       `json:"credentialRef,omitempty"`
 	HasPassword      bool         `json:"hasPassword"`
 	HasPassphrase    bool         `json:"hasPassphrase"`
 }
 
-// SiteSecrets holds ephemeral secret material passed between UI, memory, and OS keyring.
+// SiteSecrets holds secret material passed between UI, memory, and local credentials storage.
 type SiteSecrets struct {
 	Password   string `json:"password,omitempty"`
 	Passphrase string `json:"passphrase,omitempty"`
@@ -135,7 +136,8 @@ type TransferTask struct {
 }
 
 type TransferProgressBatch struct {
-	Tasks []TransferTask `json:"tasks"`
+	Tasks      []TransferTask `json:"tasks"`
+	RemovedIDs []string       `json:"removedIds,omitempty"`
 }
 
 type FileStatInfo struct {
@@ -209,15 +211,6 @@ type LogEntry struct {
 	Message   string    `json:"message"`
 }
 
-type EditorSyncEvent struct {
-	EditID     string `json:"editId"`
-	SessionID  string `json:"sessionId"`
-	RemotePath string `json:"remotePath"`
-	FileName   string `json:"fileName"`
-	SyncStatus string `json:"syncStatus"` // opened | synced | pending | error
-	Message    string `json:"message,omitempty"`
-}
-
 type PreviewResult struct {
 	Kind     string    `json:"kind"` // text | image | too_large | binary
 	FileName string    `json:"fileName"`
@@ -225,6 +218,11 @@ type PreviewResult struct {
 	Size     int64     `json:"size"`
 	ModTime  time.Time `json:"modTime"`
 	Content  string    `json:"content,omitempty"`
+}
+
+type SaveTextResult struct {
+	Size    int64     `json:"size"`
+	ModTime time.Time `json:"modTime"`
 }
 
 func DefaultPort(proto ProtocolType, ftps FTPSMode) int {
@@ -254,9 +252,8 @@ type AppSettings struct {
 	Language              string         `json:"language"`              // zh-CN | en-US
 	MaxConcurrency        int            `json:"maxConcurrency"`        // 1..8, default 3
 	DefaultConflictAction ConflictAction `json:"defaultConflictAction"` // ask | overwrite | skip | rename | overwrite_newer
+	DefaultDownloadDir    string         `json:"defaultDownloadDir"`
 	ShowHiddenFiles       bool           `json:"showHiddenFiles"`
-	ExternalEditorPath    string         `json:"externalEditorPath"`
-	AutoUploadOnSave      bool           `json:"autoUploadOnSave"`
 	KeepAliveSeconds      int            `json:"keepAliveSeconds"`
 	WindowBounds          WindowBounds   `json:"windowBounds"`
 }
@@ -280,4 +277,37 @@ func (e *AppError) Error() string {
 
 func NewAppError(code, raw string) *AppError {
 	return &AppError{Code: code, RawMessage: raw}
+}
+
+type RemoteDirQuery struct {
+	SessionID    string `json:"sessionId"`
+	Path         string `json:"path"`
+	ForceRefresh bool   `json:"forceRefresh"`
+	Filter       string `json:"filter"`
+	ShowHidden   bool   `json:"showHidden"`
+	SortField    string `json:"sortField"` // name | size | mode | modTime
+	SortDir      string `json:"sortDir"`   // asc | desc
+	Offset       int    `json:"offset"`
+	Limit        int    `json:"limit"`
+}
+
+type RemoteDirPage struct {
+	Path          string  `json:"path"`
+	TotalCount    int     `json:"totalCount"`
+	MatchCount    int     `json:"matchCount"`
+	Offset        int     `json:"offset"`
+	Items         []Entry `json:"items"`
+	FromCache     bool    `json:"fromCache"`
+	LoadElapsedMs int64   `json:"loadElapsedMs"`
+}
+
+type DirLoadProgressEvent struct {
+	SessionID string `json:"sessionId"`
+	Path      string `json:"path"`
+	Loaded    int    `json:"loaded"`
+	Done      bool   `json:"done"`
+}
+
+type LogEntryBatch struct {
+	Entries []LogEntry `json:"entries"`
 }

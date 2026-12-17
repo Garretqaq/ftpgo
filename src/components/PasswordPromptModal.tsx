@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { KeyRound, X } from "lucide-react";
+import { Eye, EyeOff, KeyRound, X } from "lucide-react";
 import { SiteService } from "../mygo";
 import { useI18n } from "../i18n";
 import { useAppStore } from "../stores/useAppStore";
@@ -10,10 +10,12 @@ export const PasswordPromptModal: React.FC = () => {
   const { passwordPromptSite, setPasswordPromptSite, refreshSites } = useAppStore();
   const { connectSiteInTab } = useTabsStore();
   const [password, setPassword] = useState("");
-  const [saveToKeychain, setSaveToKeychain] = useState(true);
+  const [showPassword, setShowPassword] = useState(false);
+  const [savePassword, setSavePassword] = useState(true);
 
   useEffect(() => {
     if (!passwordPromptSite) return;
+    setShowPassword(false);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setPasswordPromptSite(null);
@@ -32,7 +34,7 @@ export const PasswordPromptModal: React.FC = () => {
     const pw = password;
     setPasswordPromptSite(null);
     setPassword("");
-    if (saveToKeychain && pw) {
+    if (savePassword && pw) {
       await SiteService.saveSite(site, { password: pw });
       await refreshSites();
     }
@@ -66,23 +68,32 @@ export const PasswordPromptModal: React.FC = () => {
           {dict.passwordPrompt.desc}{" "}
           <span className="font-medium text-[var(--text-primary)]">{passwordPromptSite.name}</span>
         </p>
-        <input
-          autoFocus
-          type="password"
-          required
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder={dict.siteModal.password}
-          className="ftpgo-input w-full h-[38px] px-3 rounded-lg outline-none text-sm"
-        />
+        <div className="relative">
+          <input
+            autoFocus
+            type={showPassword ? "text" : "password"}
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder={dict.siteModal.password}
+            className="ftpgo-input w-full h-[38px] px-3 pr-9 rounded-lg outline-none text-sm"
+          />
+          <button
+            type="button"
+            onClick={() => setShowPassword((v) => !v)}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 opacity-55 hover:opacity-100 cursor-pointer"
+          >
+            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+          </button>
+        </div>
         <label className="flex items-center gap-2.5 cursor-pointer">
           <input
             type="checkbox"
-            checked={saveToKeychain}
-            onChange={(e) => setSaveToKeychain(e.target.checked)}
+            checked={savePassword}
+            onChange={(e) => setSavePassword(e.target.checked)}
             className="w-4 h-4"
           />
-          <span>{dict.passwordPrompt.saveToKeychain}</span>
+          <span>{dict.passwordPrompt.savePassword}</span>
         </label>
         <div className="flex justify-end gap-2.5 pt-1">
           <button

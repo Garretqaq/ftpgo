@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"ftpgo/internal/model"
@@ -27,7 +28,6 @@ func DefaultSettings() model.AppSettings {
 		MaxConcurrency:        3,
 		DefaultConflictAction: model.ConflictAsk,
 		ShowHiddenFiles:       false,
-		AutoUploadOnSave:      true,
 		KeepAliveSeconds:      30,
 		WindowBounds: model.WindowBounds{
 			Width:  1280,
@@ -67,6 +67,7 @@ func (s *SettingsStore) Load() (model.AppSettings, error) {
 	if def.DefaultConflictAction == "" {
 		def.DefaultConflictAction = model.ConflictAsk
 	}
+	def.DefaultDownloadDir = strings.TrimSpace(def.DefaultDownloadDir)
 	return def, nil
 }
 
@@ -81,5 +82,6 @@ func (s *SettingsStore) Save(cfg model.AppSettings) error {
 	if cfg.KeepAliveSeconds <= 0 {
 		cfg.KeepAliveSeconds = 30
 	}
+	cfg.DefaultDownloadDir = strings.TrimSpace(cfg.DefaultDownloadDir)
 	return writeJSONAtomic(s.path, cfg)
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { CheckCircle2, ChevronDown, ChevronRight, Eye, EyeOff, FolderOpen, X } from "lucide-react";
 import {
   AppService,
@@ -49,20 +49,27 @@ export const SiteModal: React.FC = () => {
   const [defaultLocalDir, setDefaultLocalDir] = useState("");
   const [defaultRemoteDir, setDefaultRemoteDir] = useState("/");
   const [maxConcurrency, setMaxConcurrency] = useState(3);
+  const [forceListHidden, setForceListHidden] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const [testing, setTesting] = useState(false);
   const [testOk, setTestOk] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [secretsLoaded, setSecretsLoaded] = useState(false);
+  const passwordTouchedRef = useRef(false);
+  const passphraseTouchedRef = useRef(false);
 
   useEffect(() => {
     if (!siteModalOpen) return;
+    let canceled = false;
     setErrorMsg("");
     setTestOk(false);
     setPassword("");
     setPassphrase("");
     setShowPassword(false);
+    passwordTouchedRef.current = false;
+    passphraseTouchedRef.current = false;
 
     if (editingSite) {
       setName(editingSite.name);
@@ -82,14 +89,37 @@ export const SiteModal: React.FC = () => {
       setDefaultLocalDir(editingSite.defaultLocalDir || "");
       setDefaultRemoteDir(editingSite.defaultRemoteDir || "/");
       setMaxConcurrency(editingSite.maxConcurrency || settings.maxConcurrency);
+      setForceListHidden(Boolean(editingSite.forceListHidden));
       setAdvancedOpen(
         Boolean(
           editingSite.defaultLocalDir ||
             (editingSite.defaultRemoteDir && editingSite.defaultRemoteDir !== "/") ||
-            editingSite.allowInsecureTls
+            editingSite.allowInsecureTls ||
+            editingSite.forceListHidden
         )
       );
+
+      if (editingSite.id) {
+        setSecretsLoaded(false);
+        SiteService.getSiteSecrets(editingSite.id)
+          .then((sec) => {
+            if (canceled) return;
+            if (!passwordTouchedRef.current && sec.password) {
+              setPassword(sec.password);
+            }
+            if (!passphraseTouchedRef.current && sec.passphrase) {
+              setPassphrase(sec.passphrase);
+            }
+            setSecretsLoaded(true);
+          })
+          .catch(() => {
+            if (!canceled) setSecretsLoaded(true);
+          });
+      } else {
+        setSecretsLoaded(true);
+      }
     } else {
+      setSecretsLoaded(true);
       setName("");
       setGroupId("");
       setEnvTag("");
@@ -107,8 +137,13 @@ export const SiteModal: React.FC = () => {
       setDefaultLocalDir("");
       setDefaultRemoteDir("/");
       setMaxConcurrency(settings.maxConcurrency);
+      setForceListHidden(false);
       setAdvancedOpen(false);
     }
+
+    return () => {
+      canceled = true;
+    };
   }, [siteModalOpen, editingSite, settings.maxConcurrency]);
 
   useEffect(() => {
@@ -154,8 +189,9 @@ export const SiteModal: React.FC = () => {
     defaultLocalDir: defaultLocalDir.trim(),
     defaultRemoteDir: defaultRemoteDir.trim() || "/",
     maxConcurrency: Math.min(8, Math.max(1, Number(maxConcurrency) || 3)),
-    hasPassword: editingSite?.hasPassword ?? false,
-    hasPassphrase: editingSite?.hasPassphrase ?? false,
+    forceListHidden: protocol !== "sftp" ? forceListHidden : false,
+    hasPassword: secretsLoaded ? Boolean(password) : (editingSite?.hasPassword ?? false),
+    hasPassphrase: secretsLoaded ? Boolean(passphrase) : (editingSite?.hasPassphrase ?? false),
   });
 
   const handleTest = async () => {
@@ -354,17 +390,14 @@ export const SiteModal: React.FC = () => {
                   value={authType === "private_key" && protocol === "sftp" ? passphrase : password}
                   onChange={(e) => {
                     if (authType === "private_key" && protocol === "sftp") {
+                      passphraseTouchedRef.current = true;
                       setPassphrase(e.target.value);
                     } else {
+                      passwordTouchedRef.current = true;
                       setPassword(e.target.value);
                     }
                   }}
-                  placeholder={
-                    (authType === "private_key" && editingSite?.hasPassphrase) ||
-                    (authType === "password" && editingSite?.hasPassword)
-                      ? dict.siteModal.passwordPlaceholderSaved
-                      : ""
-                  }
+                  placeholder={dict.siteModal.passwordPlaceholder}
                   className={`${inputCls} pr-9 disabled:opacity-50`}
                 />
                 <button
@@ -546,6 +579,13 @@ export const SiteModal: React.FC = () => {
                   <div className="flex items-center justify-between">
                     <span className="text-xs">{dict.siteModal.allowInsecureTls}</span>
                     <Switch checked={allowInsecureTls} onChange={setAllowInsecureTls} />
+                  </div>
+                )}
+
+                {(protocol === "ftp" || protocol === "ftps") && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs">{dict.siteModal.forceListHidden}</span>
+                    <Switch checked={forceListHidden} onChange={setForceListHidden} />
                   </div>
                 )}
               </div>

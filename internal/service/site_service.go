@@ -33,6 +33,10 @@ func (s *SiteService) SaveSite(site model.SiteConfig, secrets model.SiteSecrets)
 	return s.app.Sites.SaveSite(site, secrets)
 }
 
+func (s *SiteService) GetSiteSecrets(siteID string) (model.SiteSecrets, error) {
+	return s.app.Sites.LoadSecrets(siteID)
+}
+
 func (s *SiteService) DeleteSite(id string) error {
 	return s.app.Sites.DeleteSite(id)
 }

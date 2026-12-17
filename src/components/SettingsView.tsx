@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from "react";
-import { Info, Minus, Palette, Plus, Search, Settings2, SlidersHorizontal } from "lucide-react";
-import { AppService, AppSettings, ConflictAction } from "../mygo";
+import React, { useEffect, useMemo, useState } from "react";
+import { Info, Minus, Palette, Plus, RotateCcw, Search, Settings2, SlidersHorizontal } from "lucide-react";
+import { AppService, AppSettings, ConflictAction, LocalFSService } from "../mygo";
 import { formatErrorMessage, useI18n } from "../i18n";
 import { useAppStore } from "../stores/useAppStore";
+import { useTabsStore } from "../stores/useTabsStore";
 import { Select } from "./Select";
 import { Switch } from "./Switch";
 import { SegmentedControl } from "./SegmentedControl";
@@ -14,6 +15,22 @@ export const SettingsView: React.FC = () => {
   const { settings, appInfo, viewMode, setViewMode, updateSettings, addToast } = useAppStore();
   const [cat, setCat] = useState<SettingsCat>("appearance");
   const [search, setSearch] = useState("");
+  const [downloadDirDraft, setDownloadDirDraft] = useState(settings.defaultDownloadDir);
+  const [systemDownloadsDir, setSystemDownloadsDir] = useState("~/Downloads");
+
+  useEffect(() => {
+    setDownloadDirDraft(settings.defaultDownloadDir);
+  }, [settings.defaultDownloadDir]);
+
+  useEffect(() => {
+    LocalFSService.getDownloadsDir()
+      .then((dir) => {
+        if (dir) setSystemDownloadsDir(dir);
+      })
+      .catch(() => {
+        // keep fallback placeholder
+      });
+  }, []);
 
   const patchSettings = async (patch: Partial<AppSettings>) => {
     try {
@@ -23,17 +40,26 @@ export const SettingsView: React.FC = () => {
     }
   };
 
+  const saveDownloadDir = async (nextRaw: string) => {
+    const next = nextRaw.trim();
+    setDownloadDirDraft(next);
+    if (next === settings.defaultDownloadDir) return;
+    await patchSettings({ defaultDownloadDir: next });
+    await useTabsStore.getState().syncDefaultLocalDir(next);
+  };
+
   const handleReset = async () => {
     await patchSettings({
       theme: "system",
       language: "zh-CN",
       maxConcurrency: 3,
       defaultConflictAction: "ask",
+      defaultDownloadDir: "",
       showHiddenFiles: false,
-      externalEditorPath: "",
-      autoUploadOnSave: true,
       keepAliveSeconds: 30,
     });
+    setDownloadDirDraft("");
+    await useTabsStore.getState().syncDefaultLocalDir("");
     addToast("success", dict.common.save);
   };
 
@@ -53,7 +79,14 @@ export const SettingsView: React.FC = () => {
     if (q.includes("语言") || q.includes("lang") || q.includes("隐藏") || q.includes("冲突")) {
       return "general";
     }
-    if (q.includes("并发") || q.includes("心跳") || q.includes("编辑") || q.includes("editor")) {
+    if (
+      q.includes("并发") ||
+      q.includes("心跳") ||
+      q.includes("下载") ||
+      q.includes("download") ||
+      q.includes("目录") ||
+      q.includes("dir")
+    ) {
       return "transfer";
     }
     if (q.includes("关于") || q.includes("about") || q.includes("version")) {
@@ -211,6 +244,57 @@ export const SettingsView: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              <div
+                className="rounded-xl border overflow-hidden"
+                style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
+              >
+                <div className="px-5 py-3.5 space-y-2">
+                  <div className="space-y-0.5">
+                    <div className="font-medium text-[13.5px]">{dict.settingsModal.defaultDownloadDir}</div>
+                    <div className="text-xs" style={{ color: "var(--text-muted)" }}>
+                      {dict.settingsModal.defaultDownloadDirDesc}
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      value={downloadDirDraft}
+                      onChange={(e) => setDownloadDirDraft(e.target.value)}
+                      onBlur={() => void saveDownloadDir(downloadDirDraft)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      placeholder={systemDownloadsDir}
+                      className="ftpgo-input flex-1 h-8 px-3 rounded-lg outline-none text-[13px] font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const dir = await AppService.pickDirectory(dict.settingsModal.defaultDownloadDir);
+                        if (dir) {
+                          await saveDownloadDir(dir);
+                        }
+                      }}
+                      className="ftpgo-btn-secondary h-8 px-3.5 rounded-lg text-[13px] shrink-0 cursor-pointer"
+                    >
+                      {dict.common.browse}
+                    </button>
+                    {settings.defaultDownloadDir && (
+                      <button
+                        type="button"
+                        onClick={() => void saveDownloadDir("")}
+                        title={dict.settingsModal.resetDownloadDir}
+                        className="ftpgo-btn-secondary h-8 px-2.5 rounded-lg text-xs shrink-0 cursor-pointer flex items-center gap-1"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>{dict.settingsModal.resetDownloadDir}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
             </>
           )}
 
@@ -284,50 +368,53 @@ export const SettingsView: React.FC = () => {
               </div>
 
               <div
-                className="rounded-xl border divide-y divide-[var(--border-color)] overflow-hidden"
+                className="rounded-xl border overflow-hidden"
                 style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
               >
-                <div className="px-5 py-3 space-y-2">
-                  <div className="font-medium text-[13.5px]">{dict.settingsModal.externalEditor}</div>
+                <div className="px-5 py-3.5 space-y-2">
+                  <div className="space-y-0.5">
+                    <div className="font-medium text-[13.5px]">{dict.settingsModal.defaultDownloadDir}</div>
+                    <div className="text-xs" style={{ color: "var(--text-muted)" }}>
+                      {dict.settingsModal.defaultDownloadDirDesc}
+                    </div>
+                  </div>
                   <div className="flex gap-2">
                     <input
-                      value={settings.externalEditorPath}
-                      onChange={(e) => void patchSettings({ externalEditorPath: e.target.value })}
-                      placeholder="/Applications/Visual Studio Code.app"
-                      className="ftpgo-input flex-1 h-8 px-3 rounded-lg outline-none text-[13px]"
+                      value={downloadDirDraft}
+                      onChange={(e) => setDownloadDirDraft(e.target.value)}
+                      onBlur={() => void saveDownloadDir(downloadDirDraft)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      placeholder={systemDownloadsDir}
+                      className="ftpgo-input flex-1 h-8 px-3 rounded-lg outline-none text-[13px] font-mono"
                     />
                     <button
                       type="button"
                       onClick={async () => {
-                        const files = await AppService.pickFiles({
-                          title: dict.settingsModal.externalEditor,
-                          multiple: false,
-                          directories: false,
-                          extensions: [],
-                          filterName: "App",
-                        });
-                        if (files?.[0]) {
-                          await patchSettings({ externalEditorPath: files[0] });
+                        const dir = await AppService.pickDirectory(dict.settingsModal.defaultDownloadDir);
+                        if (dir) {
+                          await saveDownloadDir(dir);
                         }
                       }}
                       className="ftpgo-btn-secondary h-8 px-3.5 rounded-lg text-[13px] shrink-0 cursor-pointer"
                     >
                       {dict.common.browse}
                     </button>
+                    {settings.defaultDownloadDir && (
+                      <button
+                        type="button"
+                        onClick={() => void saveDownloadDir("")}
+                        title={dict.settingsModal.resetDownloadDir}
+                        className="ftpgo-btn-secondary h-8 px-2.5 rounded-lg text-xs shrink-0 cursor-pointer flex items-center gap-1"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>{dict.settingsModal.resetDownloadDir}</span>
+                      </button>
+                    )}
                   </div>
-                </div>
-
-                <div className="flex items-center justify-between px-5 py-3 gap-4">
-                  <div className="space-y-0.5">
-                    <div className="font-medium text-[13.5px]">{dict.settingsModal.autoUploadOnSave}</div>
-                    <div className="text-xs" style={{ color: "var(--text-muted)" }}>
-                      {dict.settingsModal.autoUploadDesc}
-                    </div>
-                  </div>
-                  <Switch
-                    checked={settings.autoUploadOnSave}
-                    onChange={(v) => void patchSettings({ autoUploadOnSave: v })}
-                  />
                 </div>
               </div>
             </>

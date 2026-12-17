@@ -22,6 +22,7 @@ type Options struct {
 	KeepAliveInterval time.Duration
 	OnState           func(model.SessionStateEvent)
 	OnLog             func(model.LogEntry)
+	OnDirProgress     func(model.DirLoadProgressEvent)
 	OnHostKey         func(context.Context, model.HostKeyPrompt) (bool, error)
 }
 
@@ -39,8 +40,44 @@ type managedSession struct {
 	status     model.SessionStatus
 	client     protocol.Client
 	opMu       sync.Mutex // serializes operations on a single control connection
+	dirCache   *dirCache
+	listMu     sync.Mutex
+	listCancel context.CancelFunc
+	listGen    uint64
 	stopCh     chan struct{}
 	closed     bool
+}
+
+func (s *managedSession) beginList(parent context.Context) (context.Context, uint64, func()) {
+	s.listMu.Lock()
+	if s.listCancel != nil {
+		s.listCancel()
+	}
+	s.listGen++
+	gen := s.listGen
+	ctx, cancel := context.WithCancel(parent)
+	s.listCancel = cancel
+	s.listMu.Unlock()
+
+	cleanup := func() {
+		s.listMu.Lock()
+		if s.listGen == gen {
+			s.listCancel = nil
+		}
+		s.listMu.Unlock()
+		cancel()
+	}
+	return ctx, gen, cleanup
+}
+
+func (s *managedSession) cancelActiveList() {
+	s.listMu.Lock()
+	cancel := s.listCancel
+	s.listCancel = nil
+	s.listMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // Manager owns per-tab browsing sessions, heartbeat keepalive, and reconnect recovery.
@@ -161,6 +198,7 @@ func (m *Manager) Connect(ctx context.Context, site model.SiteConfig, secrets mo
 		secrets:    secrets,
 		remotePath: initialPath,
 		status:     model.SessionConnecting,
+		dirCache:   newDirCache(),
 		stopCh:     make(chan struct{}),
 	}
 	m.emitState(ms, model.SessionConnecting, "")
@@ -224,9 +262,6 @@ func (m *Manager) keepAliveLoop(ms *managedSession) {
 				ms.opMu.Unlock()
 				continue
 			}
-			if ms.remotePath != "" {
-				_, _ = newClient.List(recCtx, ms.remotePath)
-			}
 			recCancel()
 			ms.client = newClient
 			ms.status = model.SessionConnected
@@ -266,11 +301,13 @@ func (m *Manager) Reconnect(ctx context.Context, sessionID string) error {
 	if err != nil {
 		return err
 	}
+	ms.cancelActiveList()
 	ms.opMu.Lock()
 	defer ms.opMu.Unlock()
 	if ms.closed {
 		return model.NewAppError("SESSION_CLOSED", sessionID)
 	}
+	ms.dirCache.Clear()
 	m.emitState(ms, model.SessionReconnecting, "")
 	if ms.client != nil {
 		_ = ms.client.Close()
@@ -299,11 +336,13 @@ func (m *Manager) Disconnect(sessionID string) error {
 		return nil
 	}
 
+	ms.cancelActiveList()
 	ms.opMu.Lock()
 	if !ms.closed {
 		ms.closed = true
 		close(ms.stopCh)
 	}
+	ms.dirCache.Clear()
 	c := ms.client
 	ms.client = nil
 	ms.status = model.SessionDisconnected
@@ -339,6 +378,8 @@ func isTransientConnErr(err error) bool {
 	return strings.Contains(msg, "broken pipe") ||
 		strings.Contains(msg, "connection reset") ||
 		strings.Contains(msg, "use of closed network connection") ||
+		strings.Contains(msg, "not_connected") ||
+		strings.Contains(msg, "not connected") ||
 		strings.Contains(msg, "eof")
 }
 
@@ -372,21 +413,158 @@ func (m *Manager) withClient(ctx context.Context, sessionID string, fn func(ms *
 	return err
 }
 
-func (m *Manager) List(ctx context.Context, sessionID, remotePath string) ([]model.Entry, error) {
+func (m *Manager) emitDirProgress(sessionID, dirPath string, loaded int, done bool) {
+	if m.opts.OnDirProgress == nil {
+		return
+	}
+	m.opts.OnDirProgress(model.DirLoadProgressEvent{
+		SessionID: sessionID,
+		Path:      dirPath,
+		Loaded:    loaded,
+		Done:      done,
+	})
+}
+
+func (m *Manager) CancelList(sessionID string) error {
+	ms, err := m.getSession(sessionID)
+	if err != nil {
+		return err
+	}
+	ms.cancelActiveList()
+	return nil
+}
+
+func (m *Manager) InvalidateDir(sessionID, remotePath string) error {
+	ms, err := m.getSession(sessionID)
+	if err != nil {
+		return err
+	}
+	if remotePath == "" {
+		remotePath = ms.remotePath
+	}
+	ms.dirCache.Invalidate(remotePath)
+	return nil
+}
+
+func (m *Manager) fetchRemoteDir(ctx context.Context, sessionID, remotePath string) (string, []model.Entry, int64, error) {
+	ms, err := m.getSession(sessionID)
+	if err != nil {
+		return "", nil, 0, err
+	}
+
+	listCtx, _, cleanup := ms.beginList(ctx)
+	defer cleanup()
+
+	start := time.Now()
+	var resolvedPath string
 	var out []model.Entry
-	err := m.withClient(ctx, sessionID, func(ms *managedSession, c protocol.Client) error {
-		if remotePath == "" {
-			remotePath = ms.remotePath
+
+	err = m.withClient(listCtx, sessionID, func(ms *managedSession, c protocol.Client) error {
+		target := remotePath
+		if target == "" {
+			target = ms.remotePath
 		}
-		entries, err := c.List(ctx, remotePath)
-		if err != nil {
-			return err
+		target = cleanDirPath(target)
+
+		var entries []model.Entry
+		var listErr error
+		if lpc, ok := c.(protocol.ListProgressClient); ok {
+			entries, listErr = lpc.ListWithProgress(listCtx, target, func(loaded int) {
+				m.emitDirProgress(sessionID, target, loaded, false)
+			})
+		} else {
+			entries, listErr = c.List(listCtx, target)
 		}
-		ms.remotePath = path.Clean(remotePath)
+		if listErr != nil {
+			return listErr
+		}
+		ms.remotePath = target
+		ms.dirCache.Put(target, entries)
+		resolvedPath = target
 		out = entries
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return "", nil, 0, err
+	}
+	elapsed := time.Since(start).Milliseconds()
+	m.emitDirProgress(sessionID, resolvedPath, len(out), true)
+	return resolvedPath, out, elapsed, nil
+}
+
+func (m *Manager) QueryDir(ctx context.Context, q model.RemoteDirQuery) (model.RemoteDirPage, error) {
+	ms, err := m.getSession(q.SessionID)
+	if err != nil {
+		return model.RemoteDirPage{}, err
+	}
+
+	target := q.Path
+	if target == "" {
+		ms.opMu.Lock()
+		target = ms.remotePath
+		ms.opMu.Unlock()
+	}
+	target = cleanDirPath(target)
+	q.Path = target
+
+	if !q.ForceRefresh {
+		if page, ok := ms.dirCache.Query(q); ok {
+			ms.opMu.Lock()
+			ms.remotePath = target
+			ms.opMu.Unlock()
+			return page, nil
+		}
+	}
+
+	resolvedPath, _, elapsed, err := m.fetchRemoteDir(ctx, q.SessionID, target)
+	if err != nil {
+		return model.RemoteDirPage{}, err
+	}
+	q.Path = resolvedPath
+	if page, ok := ms.dirCache.Query(q); ok {
+		page.FromCache = false
+		page.LoadElapsedMs = elapsed
+		return page, nil
+	}
+	return model.RemoteDirPage{
+		Path:          resolvedPath,
+		Items:         []model.Entry{},
+		FromCache:     false,
+		LoadElapsedMs: elapsed,
+	}, nil
+}
+
+func (m *Manager) ResolveSelection(ctx context.Context, sessionID, remotePath, filter string, showHidden bool, excludePaths []string) ([]string, error) {
+	ms, err := m.getSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	target := remotePath
+	if target == "" {
+		ms.opMu.Lock()
+		target = ms.remotePath
+		ms.opMu.Unlock()
+	}
+	target = cleanDirPath(target)
+
+	exclude := make(map[string]struct{}, len(excludePaths))
+	for _, p := range excludePaths {
+		exclude[cleanDirPath(p)] = struct{}{}
+	}
+
+	if paths, ok := ms.dirCache.AllMatchingPaths(target, filter, showHidden, exclude); ok {
+		return paths, nil
+	}
+	if _, _, _, err := m.fetchRemoteDir(ctx, sessionID, target); err != nil {
+		return nil, err
+	}
+	paths, _ := ms.dirCache.AllMatchingPaths(target, filter, showHidden, exclude)
+	return paths, nil
+}
+
+func (m *Manager) List(ctx context.Context, sessionID, remotePath string) ([]model.Entry, error) {
+	_, entries, _, err := m.fetchRemoteDir(ctx, sessionID, remotePath)
+	return entries, err
 }
 
 func (m *Manager) Stat(ctx context.Context, sessionID, remotePath string) (*model.Entry, error) {
@@ -400,36 +578,69 @@ func (m *Manager) Stat(ctx context.Context, sessionID, remotePath string) (*mode
 }
 
 func (m *Manager) Mkdir(ctx context.Context, sessionID, remotePath string) error {
-	return m.withClient(ctx, sessionID, func(_ *managedSession, c protocol.Client) error {
-		return c.Mkdir(ctx, remotePath)
+	return m.withClient(ctx, sessionID, func(ms *managedSession, c protocol.Client) error {
+		if err := c.Mkdir(ctx, remotePath); err != nil {
+			return err
+		}
+		clean := cleanDirPath(remotePath)
+		ms.dirCache.PatchCreate(path.Dir(clean), model.Entry{
+			Name:    path.Base(clean),
+			Path:    clean,
+			IsDir:   true,
+			ModTime: time.Now(),
+		})
+		return nil
 	})
 }
 
 func (m *Manager) Rename(ctx context.Context, sessionID, oldPath, newPath string) error {
-	return m.withClient(ctx, sessionID, func(_ *managedSession, c protocol.Client) error {
-		return c.Rename(ctx, oldPath, newPath)
+	return m.withClient(ctx, sessionID, func(ms *managedSession, c protocol.Client) error {
+		if err := c.Rename(ctx, oldPath, newPath); err != nil {
+			return err
+		}
+		ms.dirCache.PatchRename(oldPath, newPath)
+		return nil
 	})
 }
 
 func (m *Manager) Remove(ctx context.Context, sessionID, remotePath string, recursive bool) error {
-	return m.withClient(ctx, sessionID, func(_ *managedSession, c protocol.Client) error {
-		return c.Remove(ctx, remotePath, recursive)
+	return m.withClient(ctx, sessionID, func(ms *managedSession, c protocol.Client) error {
+		if err := c.Remove(ctx, remotePath, recursive); err != nil {
+			return err
+		}
+		ms.dirCache.PatchRemove([]string{remotePath})
+		return nil
 	})
 }
 
 func (m *Manager) Chmod(ctx context.Context, sessionID, remotePath string, mode uint32) error {
-	return m.withClient(ctx, sessionID, func(_ *managedSession, c protocol.Client) error {
-		return c.Chmod(ctx, remotePath, mode)
+	return m.withClient(ctx, sessionID, func(ms *managedSession, c protocol.Client) error {
+		if err := c.Chmod(ctx, remotePath, mode); err != nil {
+			return err
+		}
+		ms.dirCache.Invalidate(path.Dir(cleanDirPath(remotePath)))
+		return nil
 	})
 }
 
 func (m *Manager) CreateEmptyFile(ctx context.Context, sessionID, remotePath string) error {
-	return m.withClient(ctx, sessionID, func(_ *managedSession, c protocol.Client) error {
+	return m.withClient(ctx, sessionID, func(ms *managedSession, c protocol.Client) error {
 		w, err := c.OpenWrite(ctx, remotePath, 0)
 		if err != nil {
 			return err
 		}
-		return w.Close()
+		if err := w.Close(); err != nil {
+			return err
+		}
+		clean := cleanDirPath(remotePath)
+		ms.dirCache.PatchCreate(path.Dir(clean), model.Entry{
+			Name:    path.Base(clean),
+			Path:    clean,
+			IsDir:   false,
+			Size:    0,
+			ModTime: time.Now(),
+		})
+		return nil
 	})
 }
 
@@ -462,7 +673,7 @@ func (m *Manager) ReadBytes(ctx context.Context, sessionID, remotePath string, m
 }
 
 func (m *Manager) WriteBytes(ctx context.Context, sessionID, remotePath string, content []byte) error {
-	return m.withClient(ctx, sessionID, func(_ *managedSession, c protocol.Client) error {
+	return m.withClient(ctx, sessionID, func(ms *managedSession, c protocol.Client) error {
 		w, err := c.OpenWrite(ctx, remotePath, 0)
 		if err != nil {
 			return err
@@ -471,7 +682,11 @@ func (m *Manager) WriteBytes(ctx context.Context, sessionID, remotePath string, 
 			_ = w.Close()
 			return err
 		}
-		return w.Close()
+		if err := w.Close(); err != nil {
+			return err
+		}
+		ms.dirCache.Invalidate(path.Dir(cleanDirPath(remotePath)))
+		return nil
 	})
 }
 

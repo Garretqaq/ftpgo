@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowDown,
   ArrowUp,
@@ -13,7 +14,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { LocalFSService, TransferService } from "../mygo";
+import { LocalFSService, TransferService, TransferTask } from "../mygo";
 import { useI18n } from "../i18n";
 import { formatBytes, formatETA, formatSpeed } from "../utils/format";
 import { useAppStore } from "../stores/useAppStore";
@@ -26,6 +27,10 @@ interface BottomDrawerProps {
   forcedTab?: "queue" | "logs";
 }
 
+type QueueRow =
+  | { kind: "header"; key: string; label: string; count: number }
+  | { kind: "task"; key: string; task: TransferTask };
+
 export const BottomDrawer: React.FC<BottomDrawerProps> = ({ fullPage = false, forcedTab }) => {
   const dict = useI18n();
   const { drawerOpen, drawerTab, setDrawerOpen, setDrawerTab, addToast } = useAppStore();
@@ -34,6 +39,7 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({ fullPage = false, fo
   const { tabs } = useTabsStore();
   const { tasks, logs, logSessionFilter, setLogSessionFilter, clearLogs } = useTransferStore();
   const [logLevelFilter, setLogLevelFilter] = useState<string>("all");
+  const queueScrollRef = useRef<HTMLDivElement>(null);
 
   const stats = useMemo(() => {
     const connectedSessions = tabs.filter((t) => t.status === "connected").length;
@@ -49,7 +55,10 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({ fullPage = false, fo
       0
     );
     const remainingBytes = activeTasks.reduce(
-      (sum, t) => sum + Math.max(0, (t.totalBytes || 0) - (t.transferredBytes || 0)),
+      (sum, t) =>
+        t.status === "scanning"
+          ? sum
+          : sum + Math.max(0, (t.totalBytes || 0) - (t.transferredBytes || 0)),
       0
     );
     const eta = totalSpeed > 0 ? remainingBytes / totalSpeed : 0;
@@ -69,22 +78,44 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({ fullPage = false, fo
     });
   }, [logs, logSessionFilter, logLevelFilter]);
 
-  const groupedTasks = useMemo(() => {
-    const active = tasks.filter(
-      (t) =>
+  const flatRows = useMemo<QueueRow[]>(() => {
+    const active: TransferTask[] = [];
+    const attention: TransferTask[] = [];
+    const finished: TransferTask[] = [];
+    for (const t of tasks) {
+      if (
         t.status === "running" ||
         t.status === "queued" ||
         t.status === "scanning" ||
         t.status === "paused"
-    );
-    const attention = tasks.filter((t) => t.status === "conflict" || t.status === "failed");
-    const finished = tasks.filter((t) => t.status === "completed" || t.status === "canceled");
-    return [
-      { key: "active", label: dict.drawer.groupRunning, items: active },
-      { key: "attention", label: dict.drawer.groupFailed, items: attention },
-      { key: "finished", label: dict.drawer.groupFinished, items: finished },
-    ].filter((g) => g.items.length > 0);
+      ) {
+        active.push(t);
+      } else if (t.status === "conflict" || t.status === "failed") {
+        attention.push(t);
+      } else {
+        finished.push(t);
+      }
+    }
+    const rows: QueueRow[] = [];
+    const pushGroup = (key: string, label: string, items: TransferTask[]) => {
+      if (items.length === 0) return;
+      rows.push({ kind: "header", key: `hdr-${key}`, label, count: items.length });
+      for (const task of items) {
+        rows.push({ kind: "task", key: task.id, task });
+      }
+    };
+    pushGroup("active", dict.drawer.groupRunning, active);
+    pushGroup("attention", dict.drawer.groupFailed, attention);
+    pushGroup("finished", dict.drawer.groupFinished, finished);
+    return rows;
   }, [tasks, dict.drawer.groupRunning, dict.drawer.groupFailed, dict.drawer.groupFinished]);
+
+  const queueVirtualizer = useVirtualizer({
+    count: flatRows.length,
+    getScrollElement: () => queueScrollRef.current,
+    estimateSize: (idx) => (flatRows[idx]?.kind === "header" ? 26 : 36),
+    overscan: 10,
+  });
 
   const handleCopyLogs = async () => {
     const text = filteredLogs
@@ -216,116 +247,140 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({ fullPage = false, fo
                   <span>{dict.drawer.clearFinished}</span>
                 </button>
               </div>
-              <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-color)]">
+              <div ref={queueScrollRef} className="flex-1 overflow-y-auto relative">
                 {tasks.length === 0 ? (
                   <div className="h-full flex items-center justify-center text-xs" style={{ color: "var(--text-muted)" }}>
                     {dict.drawer.emptyQueue}
                   </div>
                 ) : (
-                  groupedTasks.map((grp) => (
-                    <React.Fragment key={grp.key}>
-                      <div
-                        className="px-3.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider"
-                        style={{ backgroundColor: "var(--bg-sidebar)", color: "var(--text-muted)" }}
-                      >
-                        {grp.label} ({grp.items.length})
-                      </div>
-                      {grp.items.map((task) => {
-                        const pct =
-                          task.totalBytes > 0
-                            ? Math.min(100, Math.round((task.transferredBytes / task.totalBytes) * 100))
-                            : task.status === "completed"
-                            ? 100
-                            : 0;
-                        const statusLabel =
-                          dict.drawer.status[task.status as keyof typeof dict.drawer.status] || task.status;
+                  <div style={{ height: `${queueVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
+                    {queueVirtualizer.getVirtualItems().map((vRow) => {
+                      const row = flatRows[vRow.index];
+                      if (!row) return null;
+
+                      if (row.kind === "header") {
                         return (
                           <div
-                            key={task.id}
-                            className="flex items-center gap-3 px-3.5 py-2 text-xs hover:bg-black/[0.02] dark:hover:bg-white/[0.025]"
+                            key={row.key}
+                            className="absolute top-0 left-0 w-full h-[26px] flex items-center px-3.5 text-[10.5px] font-semibold uppercase tracking-wider border-b"
+                            style={{
+                              transform: `translateY(${vRow.start}px)`,
+                              backgroundColor: "var(--bg-sidebar)",
+                              borderColor: "var(--border-color)",
+                              color: "var(--text-muted)",
+                            }}
                           >
-                            {task.direction === "upload" ? (
-                              <ArrowUp className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--upload)" }} />
-                            ) : (
-                              <ArrowDown className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--download)" }} />
-                            )}
-                            <div className="w-44 truncate font-medium" title={task.remotePath}>
-                              {task.fileName}
-                            </div>
-                            <div className="flex-1 flex items-center gap-2 min-w-[160px]">
-                              <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: "var(--bg-subtle)" }}>
-                                <div
-                                  className="h-full rounded-full transition-all"
-                                  style={{
-                                    width: `${pct}%`,
-                                    backgroundColor:
-                                      task.status === "failed"
-                                        ? "var(--danger)"
-                                        : task.direction === "upload"
-                                        ? "var(--upload)"
-                                        : "var(--download)",
-                                  }}
-                                />
-                              </div>
-                              <span className="w-10 text-right tabular-nums text-[11px]">{pct}%</span>
-                            </div>
-                            <div className="w-28 text-right tabular-nums text-[11px]" style={{ color: "var(--text-secondary)" }}>
-                              {formatBytes(task.transferredBytes)} / {formatBytes(task.totalBytes)}
-                            </div>
-                            <div className="w-24 text-right text-[11px]" style={{ color: "var(--text-secondary)" }}>
-                              {task.status === "running" ? formatSpeed(task.speedBps) : statusLabel}
-                            </div>
-                            <div className="flex items-center gap-1 w-24 justify-end">
-                              {(task.status === "running" || task.status === "queued") && (
-                                <button
-                                  onClick={() => void TransferService.pauseTask(task.id)}
-                                  title={dict.drawer.pause}
-                                  className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-                                >
-                                  <Pause className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                              {(task.status === "paused" || task.status === "failed") && (
-                                <button
-                                  onClick={() =>
-                                    void (task.status === "failed"
-                                      ? TransferService.retryTask(task.id)
-                                      : TransferService.resumeTask(task.id))
-                                  }
-                                  title={task.status === "failed" ? dict.drawer.retry : dict.drawer.resume}
-                                  className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-                                >
-                                  {task.status === "failed" ? (
-                                    <RotateCcw className="w-3.5 h-3.5" />
-                                  ) : (
-                                    <Play className="w-3.5 h-3.5" />
-                                  )}
-                                </button>
-                              )}
-                              {task.status === "completed" && task.direction === "download" && (
-                                <button
-                                  onClick={() => void LocalFSService.revealInFileManager(task.localPath)}
-                                  title={dict.drawer.reveal}
-                                  className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-                                >
-                                  <FolderOpen className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                              {task.status !== "completed" && task.status !== "canceled" && (
-                                <button
-                                  onClick={() => void TransferService.cancelTask(task.id)}
-                                  title={dict.drawer.cancel}
-                                  className="p-1 rounded hover:bg-red-500/10 text-red-500 cursor-pointer"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
+                            {row.label} ({row.count})
                           </div>
                         );
-                      })}
-                    </React.Fragment>
-                  ))
+                      }
+
+                      const task = row.task;
+                      const isScanning = task.status === "scanning";
+                      const pct = isScanning
+                        ? 0
+                        : task.totalBytes > 0
+                        ? Math.min(100, Math.round((task.transferredBytes / task.totalBytes) * 100))
+                        : task.status === "completed"
+                        ? 100
+                        : 0;
+                      const statusLabel =
+                        dict.drawer.status[task.status as keyof typeof dict.drawer.status] || task.status;
+
+                      return (
+                        <div
+                          key={row.key}
+                          className="absolute top-0 left-0 w-full h-[36px] flex items-center gap-3 px-3.5 text-xs border-b hover:bg-black/[0.02] dark:hover:bg-white/[0.025]"
+                          style={{
+                            transform: `translateY(${vRow.start}px)`,
+                            borderColor: "var(--border-color)",
+                          }}
+                        >
+                          {task.direction === "upload" ? (
+                            <ArrowUp className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--upload)" }} />
+                          ) : (
+                            <ArrowDown className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--download)" }} />
+                          )}
+                          <div className="w-44 truncate font-medium" title={task.remotePath}>
+                            {task.fileName}
+                          </div>
+                          <div className="flex-1 flex items-center gap-2 min-w-[160px]">
+                            <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: "var(--bg-subtle)" }}>
+                              <div
+                                className={`h-full rounded-full transition-all ${isScanning ? "animate-pulse w-full opacity-50" : ""}`}
+                                style={{
+                                  width: isScanning ? "100%" : `${pct}%`,
+                                  backgroundColor:
+                                    task.status === "failed"
+                                      ? "var(--danger)"
+                                      : task.direction === "upload"
+                                      ? "var(--upload)"
+                                      : "var(--download)",
+                                }}
+                              />
+                            </div>
+                            <span className="w-10 text-right tabular-nums text-[11px]">
+                              {isScanning ? "..." : `${pct}%`}
+                            </span>
+                          </div>
+                          <div className="w-28 text-right tabular-nums text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                            {isScanning
+                              ? `${task.transferredBytes} files`
+                              : `${formatBytes(task.transferredBytes)} / ${formatBytes(task.totalBytes)}`}
+                          </div>
+                          <div className="w-24 text-right text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                            {task.status === "running" ? formatSpeed(task.speedBps) : statusLabel}
+                          </div>
+                          <div className="flex items-center gap-1 w-24 justify-end">
+                            {(task.status === "running" || task.status === "queued") && (
+                              <button
+                                onClick={() => void TransferService.pauseTask(task.id)}
+                                title={dict.drawer.pause}
+                                className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                              >
+                                <Pause className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {(task.status === "paused" || task.status === "failed") && (
+                              <button
+                                onClick={() =>
+                                  void (task.status === "failed"
+                                    ? TransferService.retryTask(task.id)
+                                    : TransferService.resumeTask(task.id))
+                                }
+                                title={task.status === "failed" ? dict.drawer.retry : dict.drawer.resume}
+                                className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                              >
+                                {task.status === "failed" ? (
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Play className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            )}
+                            {task.status === "completed" && task.direction === "download" && (
+                              <button
+                                onClick={() => void LocalFSService.revealInFileManager(task.localPath)}
+                                title={dict.drawer.reveal}
+                                className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                              >
+                                <FolderOpen className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {task.status !== "completed" && task.status !== "canceled" && (
+                              <button
+                                onClick={() => void TransferService.cancelTask(task.id)}
+                                title={dict.drawer.cancel}
+                                className="p-1 rounded hover:bg-red-500/10 text-red-500 cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             </>

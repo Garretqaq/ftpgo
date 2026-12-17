@@ -63,7 +63,6 @@ func (s *SessionService) QuickConnect(site model.SiteConfig, secrets model.SiteS
 }
 
 func (s *SessionService) Disconnect(sessionID string) error {
-	s.app.Editor.CloseSession(sessionID)
 	return s.app.Sessions.Disconnect(sessionID)
 }
 
@@ -74,9 +73,29 @@ func (s *SessionService) Reconnect(sessionID string) error {
 }
 
 func (s *SessionService) ListRemoteDir(sessionID, remotePath string) ([]model.Entry, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	return s.app.Sessions.List(ctx, sessionID, remotePath)
+}
+
+func (s *SessionService) QueryRemoteDir(query model.RemoteDirQuery) (model.RemoteDirPage, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	return s.app.Sessions.QueryDir(ctx, query)
+}
+
+func (s *SessionService) CancelRemoteList(sessionID string) error {
+	return s.app.Sessions.CancelList(sessionID)
+}
+
+func (s *SessionService) InvalidateRemoteDir(sessionID, remotePath string) error {
+	return s.app.Sessions.InvalidateDir(sessionID, remotePath)
+}
+
+func (s *SessionService) ResolveRemoteSelection(sessionID, remotePath, filter string, showHidden bool, excludePaths []string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	return s.app.Sessions.ResolveSelection(ctx, sessionID, remotePath, filter, showHidden, excludePaths)
 }
 
 func (s *SessionService) Mkdir(sessionID, remotePath string) error {

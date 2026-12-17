@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"ftpgo/internal/model"
@@ -33,14 +36,36 @@ func (t *TransferService) EnqueueUpload(sessionID string, localPaths []string, r
 	return t.app.Transfer.EnqueueUpload(ctx, dial, localPaths, remoteDir, t.defaultConflict())
 }
 
+func (t *TransferService) defaultDownloadDir() (string, error) {
+	if cfg, err := t.app.Settings.Load(); err == nil {
+		if custom := strings.TrimSpace(cfg.DefaultDownloadDir); custom != "" {
+			dir := filepath.Clean(custom)
+			if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
+				return "", mkErr
+			}
+			return dir, nil
+		}
+	}
+	return DefaultDownloadsDir()
+}
+
 func (t *TransferService) EnqueueDownload(sessionID string, remotePaths []string, localDir string) ([]model.TransferTask, error) {
+	if strings.TrimSpace(localDir) == "" {
+		dir, err := t.defaultDownloadDir()
+		if err != nil {
+			return nil, err
+		}
+		localDir = dir
+	}
 	dial, err := t.app.Sessions.GetDialOptions(sessionID)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	return t.app.Transfer.EnqueueDownload(ctx, dial, remotePaths, localDir, t.defaultConflict())
+	task, err := t.app.Transfer.EnqueueDownloadAsync(dial, remotePaths, localDir, t.defaultConflict())
+	if err != nil {
+		return nil, err
+	}
+	return []model.TransferTask{*task}, nil
 }
 
 func (t *TransferService) PauseTask(taskID string) error  { return t.app.Transfer.PauseTask(taskID) }

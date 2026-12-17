@@ -15,12 +15,14 @@ import (
 )
 
 type fakeClient struct {
-	mu       sync.Mutex
-	closed   bool
-	pingErr  error
-	entries  map[string][]model.Entry
-	lastList string
-	pingHits atomic.Int32
+	mu        sync.Mutex
+	closed    bool
+	pingErr   error
+	entries   map[string][]model.Entry
+	lastList  string
+	listDelay time.Duration
+	listCalls atomic.Int32
+	pingHits  atomic.Int32
 }
 
 func (f *fakeClient) Connect(ctx context.Context) error { return nil }
@@ -37,10 +39,20 @@ func (f *fakeClient) Ping(ctx context.Context) error {
 	return f.pingErr
 }
 func (f *fakeClient) List(ctx context.Context, p string) ([]model.Entry, error) {
+	f.listCalls.Add(1)
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	delay := f.listDelay
+	entries := f.entries[p]
 	f.lastList = p
-	return f.entries[p], nil
+	f.mu.Unlock()
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return entries, nil
 }
 func (f *fakeClient) Stat(ctx context.Context, p string) (*model.Entry, error) {
 	return &model.Entry{Name: "x", Path: p}, nil
@@ -149,10 +161,81 @@ func TestSessionManager_MultiSessionIsolation_And_KeepAliveReconnect(t *testing.
 		t.Fatalf("expected SessionReconnecting event for s1")
 	}
 
+	// Verify keepalive reconnect did NOT trigger redundant List calls
+	ff.mu.Lock()
+	reconnectedClient := ff.clients[2]
+	ff.mu.Unlock()
+	if calls := reconnectedClient.listCalls.Load(); calls != 0 {
+		t.Fatalf("expected 0 List calls on keepalive reconnect, got %d", calls)
+	}
+
 	if err := mgr.Disconnect(s1.SessionID); err != nil {
 		t.Fatalf("Disconnect failed: %v", err)
 	}
 	if _, err := mgr.List(context.Background(), s1.SessionID, "/"); err == nil {
 		t.Fatalf("expected error listing disconnected session")
+	}
+}
+
+func TestSessionManager_QueryDir_Cache_And_CancelList(t *testing.T) {
+	ff := &fakeFactory{}
+	mgr := session.NewManager(session.Options{
+		Factory:           ff,
+		KeepAliveInterval: time.Minute,
+	})
+	defer mgr.CloseAll()
+
+	s1, err := mgr.Connect(context.Background(), model.SiteConfig{ID: "site-1", Name: "Site 1", Protocol: model.ProtocolSFTP, Host: "h1", DefaultRemoteDir: "/srv"}, model.SiteSecrets{})
+	if err != nil {
+		t.Fatalf("Connect failed: %v", err)
+	}
+
+	// First query fetches from remote
+	p1, err := mgr.QueryDir(context.Background(), model.RemoteDirQuery{SessionID: s1.SessionID, Path: "/srv", Limit: 50})
+	if err != nil || p1.FromCache || len(p1.Items) != 1 {
+		t.Fatalf("first QueryDir mismatch: page=%+v err=%v", p1, err)
+	}
+
+	// Second query hits cache
+	p2, err := mgr.QueryDir(context.Background(), model.RemoteDirQuery{SessionID: s1.SessionID, Path: "/srv", Limit: 50})
+	if err != nil || !p2.FromCache || len(p2.Items) != 1 {
+		t.Fatalf("cached QueryDir mismatch: page=%+v err=%v", p2, err)
+	}
+
+	ff.mu.Lock()
+	fc := ff.clients[0]
+	ff.mu.Unlock()
+	if fc.listCalls.Load() != 1 {
+		t.Fatalf("expected exactly 1 remote List call after cache hit, got %d", fc.listCalls.Load())
+	}
+
+	// Cancel slow list mid-flight
+	fc.mu.Lock()
+	fc.listDelay = 2 * time.Second
+	fc.mu.Unlock()
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, qErr := mgr.QueryDir(context.Background(), model.RemoteDirQuery{
+			SessionID:    s1.SessionID,
+			Path:         "/home",
+			ForceRefresh: true,
+			Limit:        50,
+		})
+		errCh <- qErr
+	}()
+
+	time.Sleep(40 * time.Millisecond)
+	if err := mgr.CancelList(s1.SessionID); err != nil {
+		t.Fatalf("CancelList failed: %v", err)
+	}
+
+	select {
+	case qErr := <-errCh:
+		if !errors.Is(qErr, context.Canceled) {
+			t.Fatalf("expected context.Canceled after CancelList, got %v", qErr)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("QueryDir did not abort promptly on CancelList")
 	}
 }

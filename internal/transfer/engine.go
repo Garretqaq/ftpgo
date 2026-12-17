@@ -31,6 +31,8 @@ type taskEntry struct {
 	task       model.TransferTask
 	dial       protocol.DialOptions
 	batchRule  model.ConflictAction
+	modTime    time.Time
+	hasMeta    bool
 	cancelFunc context.CancelFunc
 	runGen     uint64
 	paused     bool
@@ -38,12 +40,15 @@ type taskEntry struct {
 }
 
 type sitePool struct {
-	mu      sync.Mutex
-	maxConc int
-	sem     chan struct{}
-	idle    []protocol.Client
-	dial    protocol.DialOptions
-	factory protocol.Factory
+	mu            sync.Mutex
+	maxConc       int
+	sem           chan struct{}
+	idle          []protocol.Client
+	dial          protocol.DialOptions
+	factory       protocol.Factory
+	queue         []*taskEntry
+	activeWorkers int
+	stopped       bool
 }
 
 func newSitePool(factory protocol.Factory, dial protocol.DialOptions, maxConc int) *sitePool {
@@ -55,6 +60,42 @@ func newSitePool(factory protocol.Factory, dial protocol.DialOptions, maxConc in
 		sem:     make(chan struct{}, maxConc),
 		dial:    dial,
 		factory: factory,
+	}
+}
+
+func (p *sitePool) enqueue(te *taskEntry, wg *sync.WaitGroup, runFn func(*taskEntry)) {
+	p.mu.Lock()
+	if p.stopped {
+		p.mu.Unlock()
+		return
+	}
+	p.queue = append(p.queue, te)
+	if p.activeWorkers < p.maxConc {
+		p.activeWorkers++
+		wg.Add(1)
+		go p.workerLoop(wg, runFn)
+	}
+	p.mu.Unlock()
+}
+
+func (p *sitePool) workerLoop(wg *sync.WaitGroup, runFn func(*taskEntry)) {
+	defer wg.Done()
+	for {
+		p.mu.Lock()
+		if p.stopped || len(p.queue) == 0 {
+			p.activeWorkers--
+			p.mu.Unlock()
+			return
+		}
+		te := p.queue[0]
+		p.queue[0] = nil
+		p.queue = p.queue[1:]
+		if len(p.queue) == 0 {
+			p.queue = nil
+		}
+		p.mu.Unlock()
+
+		runFn(te)
 	}
 }
 
@@ -97,7 +138,7 @@ func (p *sitePool) release(client protocol.Client, healthy bool) {
 	if client != nil {
 		if healthy {
 			p.mu.Lock()
-			if len(p.idle) < p.maxConc {
+			if !p.stopped && len(p.idle) < p.maxConc {
 				p.idle = append(p.idle, client)
 				client = nil
 			}
@@ -112,6 +153,8 @@ func (p *sitePool) release(client protocol.Client, healthy bool) {
 
 func (p *sitePool) closeAll() {
 	p.mu.Lock()
+	p.stopped = true
+	p.queue = nil
 	idle := p.idle
 	p.idle = nil
 	p.mu.Unlock()
@@ -191,10 +234,10 @@ func (e *Engine) Stop() {
 	}
 	e.mu.Unlock()
 
-	e.wg.Wait()
 	for _, p := range pools {
 		p.closeAll()
 	}
+	e.wg.Wait()
 }
 
 func (e *Engine) progressLoop() {
@@ -241,6 +284,31 @@ func (e *Engine) emitImmediate(task model.TransferTask) {
 		return
 	}
 	e.opts.OnProgress(model.TransferProgressBatch{Tasks: []model.TransferTask{task}})
+}
+
+func (e *Engine) emitBatch(tasks []model.TransferTask, removedIDs []string) {
+	if e.opts.OnProgress == nil {
+		return
+	}
+	if len(tasks) == 0 && len(removedIDs) == 0 {
+		return
+	}
+	const chunkSize = 500
+	if len(tasks) <= chunkSize {
+		e.opts.OnProgress(model.TransferProgressBatch{Tasks: tasks, RemovedIDs: removedIDs})
+		return
+	}
+	for i := 0; i < len(tasks); i += chunkSize {
+		end := i + chunkSize
+		if end > len(tasks) {
+			end = len(tasks)
+		}
+		var rem []string
+		if i == 0 {
+			rem = removedIDs
+		}
+		e.opts.OnProgress(model.TransferProgressBatch{Tasks: tasks[i:end], RemovedIDs: rem})
+	}
 }
 
 func (e *Engine) getOrCreatePool(dial protocol.DialOptions) *sitePool {
@@ -301,13 +369,7 @@ func (e *Engine) EnqueueUpload(ctx context.Context, dial protocol.DialOptions, l
 		remoteDir = "/"
 	}
 
-	type item struct {
-		localPath  string
-		remotePath string
-		size       int64
-	}
-	var items []item
-
+	var specs []queuedSpec
 	for _, lp := range localPaths {
 		info, err := os.Stat(lp)
 		if err != nil {
@@ -315,10 +377,12 @@ func (e *Engine) EnqueueUpload(ctx context.Context, dial protocol.DialOptions, l
 		}
 		base := filepath.Base(lp)
 		if !info.IsDir() {
-			items = append(items, item{
+			specs = append(specs, queuedSpec{
 				localPath:  lp,
 				remotePath: path.Join(remoteDir, base),
 				size:       info.Size(),
+				modTime:    info.ModTime(),
+				hasMeta:    true,
 			})
 			continue
 		}
@@ -337,10 +401,12 @@ func (e *Engine) EnqueueUpload(ctx context.Context, dial protocol.DialOptions, l
 			if err != nil {
 				return err
 			}
-			items = append(items, item{
+			specs = append(specs, queuedSpec{
 				localPath:  curr,
 				remotePath: path.Join(remoteDir, base, filepath.ToSlash(rel)),
 				size:       fi.Size(),
+				modTime:    fi.ModTime(),
+				hasMeta:    true,
 			})
 			return nil
 		})
@@ -349,19 +415,83 @@ func (e *Engine) EnqueueUpload(ctx context.Context, dial protocol.DialOptions, l
 		}
 	}
 
-	return e.submitItems(dial, batchID, model.TransferUpload, conflictRule, func() []queuedSpec {
-		specs := make([]queuedSpec, len(items))
-		for i, it := range items {
-			specs[i] = queuedSpec{localPath: it.localPath, remotePath: it.remotePath, size: it.size}
-		}
-		return specs
-	}())
+	return e.submitItems(dial, batchID, model.TransferUpload, conflictRule, specs)
 }
 
 type queuedSpec struct {
 	localPath  string
 	remotePath string
 	size       int64
+	modTime    time.Time
+	hasMeta    bool
+}
+
+func walkRemoteDirTree(
+	ctx context.Context,
+	client protocol.Client,
+	remotePaths []string,
+	localDir string,
+	onSpec func(queuedSpec) error,
+) error {
+	var walkDir func(rDir, lDir string) error
+	walkDir = func(rDir, lDir string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entries, err := client.List(ctx, rDir)
+		if err != nil {
+			return err
+		}
+		for _, ent := range entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			childLocal := filepath.Join(lDir, ent.Name)
+			if ent.IsDir {
+				if err := walkDir(ent.Path, childLocal); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := onSpec(queuedSpec{
+				localPath:  childLocal,
+				remotePath: ent.Path,
+				size:       ent.Size,
+				modTime:    ent.ModTime,
+				hasMeta:    true,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	for _, rp := range remotePaths {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		st, err := client.Stat(ctx, rp)
+		if err != nil {
+			return err
+		}
+		targetLocal := filepath.Join(localDir, path.Base(rp))
+		if !st.IsDir {
+			if err := onSpec(queuedSpec{
+				localPath:  targetLocal,
+				remotePath: rp,
+				size:       st.Size,
+				modTime:    st.ModTime,
+				hasMeta:    true,
+			}); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := walkDir(rp, targetLocal); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (e *Engine) EnqueueDownload(ctx context.Context, dial protocol.DialOptions, remotePaths []string, localDir string, conflictRule model.ConflictAction) ([]model.TransferTask, error) {
@@ -380,44 +510,175 @@ func (e *Engine) EnqueueDownload(ctx context.Context, dial protocol.DialOptions,
 	}
 	var specs []queuedSpec
 	scanErr := func() error {
-		defer pool.release(client, true)
-		var walkRemote func(rPath, lPath string) error
-		walkRemote = func(rPath, lPath string) error {
-			st, err := client.Stat(ctx, rPath)
-			if err != nil {
-				return err
-			}
-			if !st.IsDir {
-				specs = append(specs, queuedSpec{
-					localPath:  lPath,
-					remotePath: rPath,
-					size:       st.Size,
-				})
-				return nil
-			}
-			entries, err := client.List(ctx, rPath)
-			if err != nil {
-				return err
-			}
-			for _, ent := range entries {
-				if err := walkRemote(ent.Path, filepath.Join(lPath, ent.Name)); err != nil {
-					return err
-				}
-			}
+		healthy := true
+		defer func() { pool.release(client, healthy) }()
+		err := walkRemoteDirTree(ctx, client, remotePaths, localDir, func(sp queuedSpec) error {
+			specs = append(specs, sp)
 			return nil
+		})
+		if err != nil {
+			healthy = false
 		}
-		for _, rp := range remotePaths {
-			if err := walkRemote(rp, filepath.Join(localDir, path.Base(rp))); err != nil {
-				return err
-			}
-		}
-		return nil
+		return err
 	}()
 	if scanErr != nil {
 		return nil, scanErr
 	}
 
 	return e.submitItems(dial, batchID, model.TransferDownload, conflictRule, specs)
+}
+
+// EnqueueDownloadAsync returns immediately with a scanning placeholder task while
+// walking remote directories in the background and streaming batches of files into the worker pool.
+func (e *Engine) EnqueueDownloadAsync(dial protocol.DialOptions, remotePaths []string, localDir string, conflictRule model.ConflictAction) (*model.TransferTask, error) {
+	if conflictRule == "" {
+		conflictRule = model.ConflictAsk
+	}
+	batchID := uuid.NewString()
+	scanID := uuid.NewString()
+	now := time.Now()
+	firstRemote := ""
+	label := "Scanning remote files..."
+	if len(remotePaths) > 0 {
+		firstRemote = remotePaths[0]
+		if len(remotePaths) == 1 {
+			label = path.Base(remotePaths[0])
+		} else {
+			label = fmt.Sprintf("%s (+%d)", path.Base(remotePaths[0]), len(remotePaths)-1)
+		}
+	}
+
+	scanCtx, cancel := context.WithCancel(context.Background())
+	scanTask := model.TransferTask{
+		ID:         scanID,
+		BatchID:    batchID,
+		SessionID:  dial.SessionID,
+		SiteID:     dial.Site.ID,
+		Direction:  model.TransferDownload,
+		FileName:   label,
+		LocalPath:  localDir,
+		RemotePath: firstRemote,
+		Status:     model.TransferScanning,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	}
+
+	e.mu.Lock()
+	if e.stopped {
+		e.mu.Unlock()
+		cancel()
+		return nil, errors.New("transfer engine stopped")
+	}
+	e.batchRules[batchID] = conflictRule
+	scanTe := &taskEntry{
+		task:       scanTask,
+		dial:       dial,
+		batchRule:  conflictRule,
+		cancelFunc: cancel,
+	}
+	e.tasks[scanID] = scanTe
+	e.order = append(e.order, scanID)
+	e.mu.Unlock()
+
+	e.emitImmediate(scanTask)
+
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		defer cancel()
+
+		pool := e.getOrCreatePool(dial)
+		client, err := pool.acquire(scanCtx)
+		if err != nil {
+			e.finishScanTask(scanID, err)
+			return
+		}
+
+		healthy := true
+		const scanBatchSize = 100
+		buf := make([]queuedSpec, 0, scanBatchSize)
+		var totalFiles int64
+		var totalBytes int64
+
+		flushBuf := func() error {
+			if len(buf) == 0 {
+				return nil
+			}
+			chunk := make([]queuedSpec, len(buf))
+			copy(chunk, buf)
+			buf = buf[:0]
+			_, subErr := e.submitItems(dial, batchID, model.TransferDownload, conflictRule, chunk)
+			return subErr
+		}
+
+		walkErr := walkRemoteDirTree(scanCtx, client, remotePaths, localDir, func(sp queuedSpec) error {
+			e.mu.Lock()
+			canceled := scanTe.canceled || e.stopped
+			e.mu.Unlock()
+			if canceled {
+				return context.Canceled
+			}
+
+			buf = append(buf, sp)
+			totalFiles++
+			totalBytes += sp.size
+			if len(buf) >= scanBatchSize {
+				if subErr := flushBuf(); subErr != nil {
+					return subErr
+				}
+				e.mu.Lock()
+				scanTe.task.TotalBytes = totalBytes
+				scanTe.task.TransferredBytes = totalFiles
+				scanTe.task.UpdatedAt = time.Now()
+				e.dirty[scanID] = true
+				e.mu.Unlock()
+			}
+			return nil
+		})
+		if walkErr == nil {
+			walkErr = flushBuf()
+		}
+		if walkErr != nil {
+			healthy = false
+		}
+		pool.release(client, healthy)
+		e.finishScanTask(scanID, walkErr)
+	}()
+
+	return &scanTask, nil
+}
+
+func (e *Engine) finishScanTask(scanID string, err error) {
+	e.mu.Lock()
+	te, ok := e.tasks[scanID]
+	if !ok {
+		e.mu.Unlock()
+		return
+	}
+	if err == nil && !te.canceled {
+		delete(e.tasks, scanID)
+		delete(e.dirty, scanID)
+		filtered := make([]string, 0, len(e.order))
+		for _, id := range e.order {
+			if id != scanID {
+				filtered = append(filtered, id)
+			}
+		}
+		e.order = filtered
+		e.mu.Unlock()
+		e.emitBatch(nil, []string{scanID})
+		return
+	}
+	if te.canceled || errors.Is(err, context.Canceled) {
+		te.task.Status = model.TransferCanceled
+	} else {
+		te.task.Status = model.TransferFailed
+		te.task.Error = err.Error()
+	}
+	te.task.UpdatedAt = time.Now()
+	snap := te.task
+	e.mu.Unlock()
+	e.emitImmediate(snap)
 }
 
 func (e *Engine) submitItems(dial protocol.DialOptions, batchID string, dir model.TransferDirection, rule model.ConflictAction, specs []queuedSpec) ([]model.TransferTask, error) {
@@ -454,27 +715,23 @@ func (e *Engine) submitItems(dial protocol.DialOptions, batchID string, dir mode
 			task:      tk,
 			dial:      dial,
 			batchRule: rule,
+			modTime:   sp.modTime,
+			hasMeta:   sp.hasMeta,
 		}
 		e.tasks[id] = te
 		e.order = append(e.order, id)
-		e.dirty[id] = true
 		created = append(created, tk)
 		entries = append(entries, te)
 	}
 	e.mu.Unlock()
 
+	e.emitBatch(created, nil)
+
+	pool := e.getOrCreatePool(dial)
 	for _, te := range entries {
-		e.startTaskWorker(te)
+		pool.enqueue(te, &e.wg, e.runTask)
 	}
 	return created, nil
-}
-
-func (e *Engine) startTaskWorker(te *taskEntry) {
-	e.wg.Add(1)
-	go func() {
-		defer e.wg.Done()
-		e.runTask(te)
-	}()
 }
 
 func (e *Engine) runTask(te *taskEntry) {
@@ -493,10 +750,9 @@ func (e *Engine) runTask(te *taskEntry) {
 	te.task.Status = model.TransferRunning
 	te.task.Error = ""
 	te.task.UpdatedAt = time.Now()
-	snap := te.task
+	te.task.SpeedBps = 0
+	e.dirty[te.task.ID] = true
 	e.mu.Unlock()
-
-	e.emitImmediate(snap)
 
 	pool := e.getOrCreatePool(te.dial)
 	maxAttempts := len(e.opts.RetryBackoff) + 1
@@ -517,6 +773,7 @@ func (e *Engine) runTask(te *taskEntry) {
 				te.task.EtaSeconds = 0
 				te.task.UpdatedAt = time.Now()
 				snap := te.task
+				delete(e.dirty, te.task.ID)
 				e.mu.Unlock()
 				e.emitImmediate(snap)
 			} else {
@@ -565,6 +822,7 @@ func (e *Engine) runTask(te *taskEntry) {
 		}
 	}
 	te.task.UpdatedAt = time.Now()
+	delete(e.dirty, te.task.ID)
 	e.emitImmediate(te.task)
 }
 
@@ -710,6 +968,21 @@ func nextRenamedRemotePath(ctx context.Context, client protocol.Client, remotePa
 	base := path.Base(remotePath)
 	ext := path.Ext(base)
 	stem := strings.TrimSuffix(base, ext)
+
+	if entries, err := client.List(ctx, dir); err == nil {
+		existing := make(map[string]struct{}, len(entries))
+		for _, ent := range entries {
+			existing[ent.Name] = struct{}{}
+		}
+		for i := 1; i <= 999; i++ {
+			candName := fmt.Sprintf("%s (%d)%s", stem, i, ext)
+			if _, ok := existing[candName]; !ok {
+				return path.Join(dir, candName)
+			}
+		}
+		return path.Join(dir, fmt.Sprintf("%s (%d)%s", stem, time.Now().Unix(), ext))
+	}
+
 	for i := 1; i <= 999; i++ {
 		candidate := path.Join(dir, fmt.Sprintf("%s (%d)%s", stem, i, ext))
 		if _, err := client.Stat(ctx, candidate); err != nil {
@@ -815,23 +1088,39 @@ func (e *Engine) doDownload(ctx context.Context, client protocol.Client, te *tas
 	remotePath := te.task.RemotePath
 	alreadyDone := te.task.TransferredBytes
 	resuming := te.task.Retries > 0 || alreadyDone > 0
+	knownSize := te.task.TotalBytes
+	knownModTime := te.modTime
+	hasMeta := te.hasMeta
 	e.mu.Unlock()
 
-	srcStat, err := client.Stat(ctx, remotePath)
-	if err != nil {
-		return err
-	}
 	if err := os.MkdirAll(filepath.Dir(localPath), 0o755); err != nil {
 		return err
 	}
 
+	dstInfo, localStatErr := os.Stat(localPath)
+	localExists := localStatErr == nil && !dstInfo.IsDir()
+
+	var srcSize int64
+	var srcModTime time.Time
+	if !resuming && hasMeta && (!localExists || !knownModTime.IsZero()) {
+		srcSize = knownSize
+		srcModTime = knownModTime
+	} else {
+		srcStat, err := client.Stat(ctx, remotePath)
+		if err != nil {
+			return err
+		}
+		srcSize = srcStat.Size
+		srcModTime = srcStat.ModTime
+	}
+
 	var offset int64
-	if dstInfo, statErr := os.Stat(localPath); statErr == nil && !dstInfo.IsDir() {
-		if resuming && dstInfo.Size() > 0 && dstInfo.Size() < srcStat.Size {
+	if localExists {
+		if resuming && dstInfo.Size() > 0 && dstInfo.Size() < srcSize {
 			offset = dstInfo.Size()
 		} else if !resuming {
 			action, err := e.resolveConflictForTask(ctx, te,
-				model.FileStatInfo{Name: srcStat.Name, Size: srcStat.Size, ModTime: srcStat.ModTime},
+				model.FileStatInfo{Name: path.Base(remotePath), Size: srcSize, ModTime: srcModTime},
 				model.FileStatInfo{Name: dstInfo.Name(), Size: dstInfo.Size(), ModTime: dstInfo.ModTime()},
 			)
 			if err != nil {
@@ -841,7 +1130,7 @@ func (e *Engine) doDownload(ctx context.Context, client protocol.Client, te *tas
 			case model.ConflictSkip:
 				return errSkipped
 			case model.ConflictOverwriteNewer:
-				if !srcStat.ModTime.After(dstInfo.ModTime()) {
+				if !srcModTime.After(dstInfo.ModTime()) {
 					return errSkipped
 				}
 			case model.ConflictRename:
@@ -880,7 +1169,7 @@ func (e *Engine) doDownload(ctx context.Context, client protocol.Client, te *tas
 		}
 	}
 
-	err = e.copyWithProgress(ctx, te, f, r, offset, srcStat.Size)
+	err = e.copyWithProgress(ctx, te, f, r, offset, srcSize)
 	closeErr := f.Close()
 	if err != nil {
 		return err
@@ -992,10 +1281,12 @@ func (e *Engine) ResumeTask(taskID string) error {
 	te.task.Retries = 0
 	te.task.Error = ""
 	te.task.UpdatedAt = time.Now()
+	dial := te.dial
 	e.dirty[taskID] = true
 	e.mu.Unlock()
 
-	e.startTaskWorker(te)
+	pool := e.getOrCreatePool(dial)
+	pool.enqueue(te, &e.wg, e.runTask)
 	return nil
 }
 
@@ -1027,18 +1318,67 @@ func (e *Engine) CancelTask(taskID string) error {
 }
 
 func (e *Engine) PauseAll() {
-	for _, tk := range e.ListTasks() {
-		if tk.Status == model.TransferRunning || tk.Status == model.TransferQueued {
-			_ = e.PauseTask(tk.ID)
+	now := time.Now()
+	var cancels []context.CancelFunc
+	var updated []model.TransferTask
+
+	e.mu.Lock()
+	for _, id := range e.order {
+		te, ok := e.tasks[id]
+		if !ok {
+			continue
+		}
+		if te.task.Status == model.TransferRunning || te.task.Status == model.TransferQueued {
+			te.paused = true
+			te.task.Status = model.TransferPaused
+			te.task.SpeedBps = 0
+			te.task.UpdatedAt = now
+			if te.cancelFunc != nil {
+				cancels = append(cancels, te.cancelFunc)
+			}
+			updated = append(updated, te.task)
 		}
 	}
+	e.mu.Unlock()
+
+	for _, c := range cancels {
+		c()
+	}
+	e.emitBatch(updated, nil)
 }
 
 func (e *Engine) ResumeAll() {
-	for _, tk := range e.ListTasks() {
-		if tk.Status == model.TransferPaused {
-			_ = e.ResumeTask(tk.ID)
+	now := time.Now()
+	type resumeItem struct {
+		te   *taskEntry
+		dial protocol.DialOptions
+	}
+	var toResume []resumeItem
+	var updated []model.TransferTask
+
+	e.mu.Lock()
+	for _, id := range e.order {
+		te, ok := e.tasks[id]
+		if !ok {
+			continue
 		}
+		if te.task.Status == model.TransferPaused {
+			te.paused = false
+			te.canceled = false
+			te.task.Status = model.TransferQueued
+			te.task.Retries = 0
+			te.task.Error = ""
+			te.task.UpdatedAt = now
+			toResume = append(toResume, resumeItem{te: te, dial: te.dial})
+			updated = append(updated, te.task)
+		}
+	}
+	e.mu.Unlock()
+
+	e.emitBatch(updated, nil)
+	for _, item := range toResume {
+		pool := e.getOrCreatePool(item.dial)
+		pool.enqueue(item.te, &e.wg, e.runTask)
 	}
 }
 

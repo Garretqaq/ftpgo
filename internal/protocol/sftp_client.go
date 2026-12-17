@@ -262,7 +262,13 @@ func (c *SFTPClient) Ping(ctx context.Context) error {
 func (c *SFTPClient) encode(p string) string { return EncodePath(p, c.opts.Site.Charset) }
 func (c *SFTPClient) decode(p string) string { return DecodePath(p, c.opts.Site.Charset) }
 
+const maxSymlinkResolvePerList = 64
+
 func (c *SFTPClient) List(ctx context.Context, remotePath string) ([]model.Entry, error) {
+	return c.ListWithProgress(ctx, remotePath, nil)
+}
+
+func (c *SFTPClient) ListWithProgress(ctx context.Context, remotePath string, onProgress func(loaded int)) ([]model.Entry, error) {
 	sc, err := c.client()
 	if err != nil {
 		return nil, err
@@ -279,8 +285,23 @@ func (c *SFTPClient) List(ctx context.Context, remotePath string) ([]model.Entry
 	if err != nil {
 		return nil, err
 	}
-	entries := make([]model.Entry, 0, len(infos))
-	for _, info := range infos {
+
+	type sortItem struct {
+		entry model.Entry
+		lower string
+	}
+	items := make([]sortItem, 0, len(infos))
+	symlinkResolved := 0
+
+	for idx, info := range infos {
+		if ctx != nil && idx%2000 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		if onProgress != nil && idx > 0 && idx%2000 == 0 {
+			onProgress(idx)
+		}
 		name := c.decode(info.Name())
 		if name == "." || name == ".." {
 			continue
@@ -288,27 +309,35 @@ func (c *SFTPClient) List(ctx context.Context, remotePath string) ([]model.Entry
 		isDir := info.IsDir()
 		isLink := info.Mode()&os.ModeSymlink != 0
 		full := path.Join(remotePath, name)
-		if isLink {
+		if isLink && symlinkResolved < maxSymlinkResolvePerList {
+			symlinkResolved++
 			if st, statErr := sc.Stat(c.encode(full)); statErr == nil {
 				isDir = st.IsDir()
 			}
 		}
-		entries = append(entries, model.Entry{
-			Name:    name,
-			Path:    full,
-			IsDir:   isDir,
-			IsLink:  isLink,
-			Size:    info.Size(),
-			ModTime: info.ModTime(),
-			Mode:    fmt.Sprintf("%04o", info.Mode().Perm()),
+		items = append(items, sortItem{
+			entry: model.Entry{
+				Name:    name,
+				Path:    full,
+				IsDir:   isDir,
+				IsLink:  isLink,
+				Size:    info.Size(),
+				ModTime: info.ModTime(),
+				Mode:    fmt.Sprintf("%04o", info.Mode().Perm()),
+			},
+			lower: strings.ToLower(name),
 		})
 	}
-	sort.Slice(entries, func(i, j int) bool {
-		if entries[i].IsDir != entries[j].IsDir {
-			return entries[i].IsDir
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].entry.IsDir != items[j].entry.IsDir {
+			return items[i].entry.IsDir
 		}
-		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
+		return items[i].lower < items[j].lower
 	})
+	entries := make([]model.Entry, len(items))
+	for i := range items {
+		entries[i] = items[i].entry
+	}
 	return entries, nil
 }
 

@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { AppService, EditorService, SiteService, TransferService, events } from "./mygo";
+import { AppService, SessionService, SiteService, TransferService, events } from "./mygo";
 import { formatErrorMessage, getDict } from "./i18n";
 import { applyDomTheme, useAppStore } from "./stores/useAppStore";
 import { useTabsStore } from "./stores/useTabsStore";
@@ -39,16 +39,47 @@ export const App: React.FC = () => {
     };
     media?.addEventListener("change", onThemeMedia);
 
+    let localRefreshTimer: number | null = null;
+    let remoteRefreshTimer: number | null = null;
+
     const offProgress = events.transferProgress.on((batch) => {
-      useTransferStore.getState().upsertBatch(batch.tasks ?? []);
-      const completed = (batch.tasks ?? []).some((t) => t.status === "completed");
-      if (completed) {
-        const cur = useTabsStore.getState();
-        const tab = cur.tabs.find((t) => t.id === cur.activeTabId);
-        if (tab) {
-          void cur.refreshPane(tab.id, "local");
-          if (tab.sessionId) void cur.refreshPane(tab.id, "remote");
-        }
+      const incoming = batch.tasks ?? [];
+      useTransferStore.getState().upsertBatch(incoming, batch.removedIds ?? []);
+      const completed = incoming.filter((t) => t.status === "completed");
+      if (completed.length === 0) return;
+
+      const cur = useTabsStore.getState();
+      const tab = cur.tabs.find((t) => t.id === cur.activeTabId);
+      if (!tab) return;
+
+      const hasDownload = completed.some((t) => t.direction === "download");
+      if (hasDownload && localRefreshTimer === null) {
+        localRefreshTimer = window.setTimeout(() => {
+          localRefreshTimer = null;
+          const latest = useTabsStore.getState();
+          const active = latest.tabs.find((t) => t.id === latest.activeTabId);
+          if (active) void latest.refreshPane(active.id, "local");
+        }, 1500);
+      }
+
+      const curRemoteDir = tab.remote.path === "/" ? "/" : tab.remote.path.replace(/\/+$/, "");
+      const hasMatchingUpload = completed.some((t) => {
+        if (t.direction !== "upload" || !tab.sessionId) return false;
+        const idx = t.remotePath.lastIndexOf("/");
+        const parent = idx <= 0 ? "/" : t.remotePath.slice(0, idx);
+        return parent === curRemoteDir || t.remotePath.startsWith(curRemoteDir === "/" ? "/" : `${curRemoteDir}/`);
+      });
+      if (hasMatchingUpload && remoteRefreshTimer === null) {
+        remoteRefreshTimer = window.setTimeout(() => {
+          remoteRefreshTimer = null;
+          const latest = useTabsStore.getState();
+          const active = latest.tabs.find((t) => t.id === latest.activeTabId);
+          if (active?.sessionId) {
+            void SessionService.invalidateRemoteDir(active.sessionId, active.remote.path)
+              .then(() => latest.refreshPane(active.id, "remote", true))
+              .catch(() => {});
+          }
+        }, 1500);
       }
     });
 
@@ -60,6 +91,10 @@ export const App: React.FC = () => {
       useTabsStore.getState().applySessionState(ev.sessionId, ev.status, ev.remotePath, ev.message);
     });
 
+    const offDirProgress = events.dirLoadProgress.on((ev) => {
+      useTabsStore.getState().applyDirLoadProgress(ev);
+    });
+
     const offHostKey = events.sessionHostkey.on((prompt) => {
       useAppStore.getState().pushHostKey(prompt);
     });
@@ -68,31 +103,8 @@ export const App: React.FC = () => {
       useTransferStore.getState().appendLog(entry);
     });
 
-    const offEditor = events.editorChanged.on((ev) => {
-      const lang = useAppStore.getState().settings.language;
-      const d = getDict(lang);
-      if (ev.syncStatus === "opened") {
-        useAppStore.getState().addToast("info", d.editorEvents.opened.replace("{name}", ev.fileName));
-      } else if (ev.syncStatus === "synced") {
-        useAppStore.getState().addToast("success", d.editorEvents.synced.replace("{name}", ev.fileName));
-        const cur = useTabsStore.getState();
-        const tab = cur.tabs.find((t) => t.sessionId === ev.sessionId);
-        if (tab) void cur.refreshPane(tab.id, "remote");
-      } else if (ev.syncStatus === "pending") {
-        useAppStore.getState().addToast(
-          "warning",
-          d.editorEvents.pending.replace("{name}", ev.fileName),
-          d.pane.upload,
-          () => {
-            void EditorService.uploadEditedTempFile(ev.editId);
-          }
-        );
-      } else if (ev.syncStatus === "error") {
-        useAppStore.getState().addToast(
-          "error",
-          d.editorEvents.error.replace("{name}", ev.fileName).replace("{msg}", ev.message ?? "")
-        );
-      }
+    const offLogBatch = events.logBatch.on((batch) => {
+      useTransferStore.getState().appendLogs(batch.entries ?? []);
     });
 
     const offDrop = events.fileDrop.on(async (payload) => {
@@ -178,12 +190,15 @@ export const App: React.FC = () => {
 
     return () => {
       media?.removeEventListener("change", onThemeMedia);
+      if (localRefreshTimer !== null) window.clearTimeout(localRefreshTimer);
+      if (remoteRefreshTimer !== null) window.clearTimeout(remoteRefreshTimer);
       offProgress();
       offConflict();
       offState();
+      offDirProgress();
       offHostKey();
       offLog();
-      offEditor();
+      offLogBatch();
       offDrop();
       offMenu();
     };

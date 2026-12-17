@@ -31,7 +31,8 @@ func main() {
 	_ = service.EventSessionState
 	_ = service.EventSessionHostKey
 	_ = service.EventLogEntry
-	_ = service.EventEditorChanged
+	_ = service.EventLogBatch
+	_ = service.EventDirLoadProgress
 	_ = service.EventFileDrop
 	_ = service.EventMenuAction
 

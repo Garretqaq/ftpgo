@@ -18,10 +18,9 @@ export interface ToastItem {
   onAction?: () => void;
 }
 
-export interface PreviewTarget {
-  sessionId: string;
-  remotePath: string;
-}
+export type PreviewTarget =
+  | { scope: "remote"; sessionId: string; path: string; siteName?: string }
+  | { scope: "local"; path: string };
 
 export interface ChmodTarget {
   sessionId: string;
@@ -96,9 +95,8 @@ const defaultSettings: AppSettings = {
   language: "zh-CN",
   maxConcurrency: 3,
   defaultConflictAction: "ask",
+  defaultDownloadDir: "",
   showHiddenFiles: false,
-  externalEditorPath: "",
-  autoUploadOnSave: true,
   keepAliveSeconds: 30,
   windowBounds: { width: 1280, height: 820 },
 };

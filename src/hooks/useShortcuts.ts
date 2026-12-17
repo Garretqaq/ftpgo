@@ -1,7 +1,8 @@
 import { useEffect } from "react";
+import { SessionService } from "../mygo";
 import { isMacOS, parentLocalPath, parentRemotePath } from "../utils/format";
 import { useAppStore } from "../stores/useAppStore";
-import { useTabsStore } from "../stores/useTabsStore";
+import { findRemoteEntryByPath, useTabsStore } from "../stores/useTabsStore";
 
 function dispatchPaneAction(action: string, side?: "local" | "remote") {
   window.dispatchEvent(new CustomEvent("ftpgo:pane-action", { detail: { action, side } }));
@@ -90,6 +91,12 @@ export function useShortcuts() {
 
       if (inInput) return;
 
+      if (mod && key === "a") {
+        e.preventDefault();
+        dispatchPaneAction("select-all", app.focusedPane);
+        return;
+      }
+
       if (e.key === "Tab") {
         if (app.viewMode === "dual") {
           e.preventDefault();
@@ -107,6 +114,25 @@ export function useShortcuts() {
       if ((isMacOS && e.metaKey && e.key === "Backspace") || e.key === "Delete") {
         if (!activeTab) return;
         const pane = activeTab[app.focusedPane];
+        if (app.focusedPane === "remote" && pane.selectAllMode && activeTab.sessionId) {
+          e.preventDefault();
+          void SessionService.resolveRemoteSelection(
+            activeTab.sessionId,
+            pane.path,
+            pane.filter,
+            pane.showHidden,
+            pane.excludedPaths
+          ).then((paths) => {
+            if (!paths || paths.length === 0) return;
+            app.setDeleteTarget({
+              scope: "remote",
+              sessionId: activeTab.sessionId,
+              paths,
+              isProd: activeTab.envTag === "prod",
+            });
+          });
+          return;
+        }
         if (pane.selected.length === 0) return;
         e.preventDefault();
         app.setDeleteTarget({
@@ -118,13 +144,29 @@ export function useShortcuts() {
         return;
       }
 
-      if (e.key === " " && activeTab && app.focusedPane === "remote") {
-        const sel = activeTab.remote.selected;
-        if (sel.length === 1 && activeTab.sessionId) {
-          const entry = activeTab.remote.entries.find((x) => x.path === sel[0]);
-          if (entry && !entry.isDir) {
-            e.preventDefault();
-            app.setPreviewTarget({ sessionId: activeTab.sessionId, remotePath: entry.path });
+      if (e.key === " " && activeTab) {
+        if (app.focusedPane === "remote") {
+          const sel = activeTab.remote.selected;
+          if (sel.length === 1 && !activeTab.remote.selectAllMode && activeTab.sessionId) {
+            const entry = findRemoteEntryByPath(activeTab.remote, sel[0]!);
+            if (entry && !entry.isDir) {
+              e.preventDefault();
+              app.setPreviewTarget({
+                scope: "remote",
+                sessionId: activeTab.sessionId,
+                path: entry.path,
+                siteName: activeTab.title,
+              });
+            }
+          }
+        } else {
+          const sel = activeTab.local.selected;
+          if (sel.length === 1) {
+            const entry = activeTab.local.entries.find((x) => x.path === sel[0]);
+            if (entry && !entry.isDir) {
+              e.preventDefault();
+              app.setPreviewTarget({ scope: "local", path: entry.path });
+            }
           }
         }
         return;

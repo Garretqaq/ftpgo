@@ -3,7 +3,6 @@ package store
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -22,15 +21,14 @@ type sitesDocument struct {
 	Sites   []model.SiteConfig `json:"sites"`
 }
 
-// SiteStore manages site groups, non-sensitive site configs, and keyring-backed secrets.
+// SiteStore manages site groups, non-sensitive site configs, and local credentials storage.
 type SiteStore struct {
-	mu      sync.RWMutex
-	dir     string
-	keyring Keyring
+	mu  sync.RWMutex
+	dir string
 }
 
-func NewSiteStore(dir string, kr Keyring) *SiteStore {
-	return &SiteStore{dir: dir, keyring: kr}
+func NewSiteStore(dir string) *SiteStore {
+	return &SiteStore{dir: dir}
 }
 
 func DefaultDataDir() (string, error) {
@@ -45,8 +43,27 @@ func (s *SiteStore) filePath() string {
 	return filepath.Join(s.dir, "sites.json")
 }
 
-func passwordKey(siteID string) string   { return "ftpgo:site:" + siteID + ":password" }
-func passphraseKey(siteID string) string { return "ftpgo:site:" + siteID + ":passphrase" }
+func (s *SiteStore) credentialsPath() string {
+	return filepath.Join(s.dir, "credentials.json")
+}
+
+func (s *SiteStore) readCredentialsLocked() (map[string]model.SiteSecrets, error) {
+	data, err := os.ReadFile(s.credentialsPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]model.SiteSecrets{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var creds map[string]model.SiteSecrets
+	if err := json.Unmarshal(data, &creds); err != nil {
+		return nil, err
+	}
+	if creds == nil {
+		creds = map[string]model.SiteSecrets{}
+	}
+	return creds, nil
+}
 
 func (s *SiteStore) readDocLocked() (*sitesDocument, error) {
 	data, err := os.ReadFile(s.filePath())
@@ -183,23 +200,30 @@ func (s *SiteStore) SaveSite(site model.SiteConfig, secrets model.SiteSecrets) (
 	}
 	site = normalizeSiteDefaults(site)
 
-	if s.keyring != nil {
-		if secrets.Password != "" {
-			if err := s.keyring.Set(passwordKey(site.ID), secrets.Password); err != nil {
-				return model.SiteConfig{}, fmt.Errorf("save password to keyring: %w", err)
-			}
-			site.HasPassword = true
-		} else if !site.HasPassword {
-			_ = s.keyring.Delete(passwordKey(site.ID))
-		}
-		if secrets.Passphrase != "" {
-			if err := s.keyring.Set(passphraseKey(site.ID), secrets.Passphrase); err != nil {
-				return model.SiteConfig{}, fmt.Errorf("save passphrase to keyring: %w", err)
-			}
-			site.HasPassphrase = true
-		} else if !site.HasPassphrase {
-			_ = s.keyring.Delete(passphraseKey(site.ID))
-		}
+	creds, err := s.readCredentialsLocked()
+	if err != nil {
+		return model.SiteConfig{}, err
+	}
+	cur := creds[site.ID]
+	if secrets.Password != "" {
+		cur.Password = secrets.Password
+		site.HasPassword = true
+	} else if !site.HasPassword {
+		cur.Password = ""
+	}
+	if secrets.Passphrase != "" {
+		cur.Passphrase = secrets.Passphrase
+		site.HasPassphrase = true
+	} else if !site.HasPassphrase {
+		cur.Passphrase = ""
+	}
+	if cur.Password == "" && cur.Passphrase == "" {
+		delete(creds, site.ID)
+	} else {
+		creds[site.ID] = cur
+	}
+	if err := writeJSONAtomic(s.credentialsPath(), creds); err != nil {
+		return model.SiteConfig{}, err
 	}
 
 	updated := false
@@ -254,24 +278,23 @@ func (s *SiteStore) DeleteSite(siteID string) error {
 		}
 	}
 	doc.Sites = filtered
-	if s.keyring != nil {
-		_ = s.keyring.Delete(passwordKey(siteID))
-		_ = s.keyring.Delete(passphraseKey(siteID))
+	if creds, err := s.readCredentialsLocked(); err == nil {
+		if _, ok := creds[siteID]; ok {
+			delete(creds, siteID)
+			if err := writeJSONAtomic(s.credentialsPath(), creds); err != nil {
+				return err
+			}
+		}
 	}
 	return writeJSONAtomic(s.filePath(), doc)
 }
 
 func (s *SiteStore) LoadSecrets(siteID string) (model.SiteSecrets, error) {
-	if s.keyring == nil {
-		return model.SiteSecrets{}, nil
-	}
-	pw, err := s.keyring.Get(passwordKey(siteID))
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	creds, err := s.readCredentialsLocked()
 	if err != nil {
 		return model.SiteSecrets{}, err
 	}
-	pp, err := s.keyring.Get(passphraseKey(siteID))
-	if err != nil {
-		return model.SiteSecrets{}, err
-	}
-	return model.SiteSecrets{Password: pw, Passphrase: pp}, nil
+	return creds[siteID], nil
 }

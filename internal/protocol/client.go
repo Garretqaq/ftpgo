@@ -33,6 +33,12 @@ type Client interface {
 	OpenWrite(ctx context.Context, remotePath string, offset int64) (io.WriteCloser, error)
 }
 
+// ListProgressClient is optionally implemented by protocol clients that support
+// progress reporting and cancellation during large directory listings.
+type ListProgressClient interface {
+	ListWithProgress(ctx context.Context, remotePath string, onProgress func(loaded int)) ([]model.Entry, error)
+}
+
 type DialOptions struct {
 	SessionID   string
 	Site        model.SiteConfig

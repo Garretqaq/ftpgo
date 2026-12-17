@@ -8,7 +8,7 @@ import { useTabsStore } from "../stores/useTabsStore";
 export const ConfirmDeleteModal: React.FC = () => {
   const dict = useI18n();
   const { settings, deleteTarget, setDeleteTarget, addToast } = useAppStore();
-  const { activeTabId, refreshPane } = useTabsStore();
+  const { activeTabId, refreshPane, reloadRemoteView, updatePane } = useTabsStore();
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
@@ -28,7 +28,14 @@ export const ConfirmDeleteModal: React.FC = () => {
       if (deleteTarget.scope === "remote") {
         if (!deleteTarget.sessionId) return;
         await SessionService.delete(deleteTarget.sessionId, deleteTarget.paths);
-        if (activeTabId) await refreshPane(activeTabId, "remote");
+        if (activeTabId) {
+          updatePane(activeTabId, "remote", {
+            selected: [],
+            selectAllMode: false,
+            excludedPaths: [],
+          });
+          await reloadRemoteView(activeTabId, false);
+        }
       } else {
         await LocalFSService.delete(deleteTarget.paths);
         if (activeTabId) await refreshPane(activeTabId, "local");
@@ -72,11 +79,19 @@ export const ConfirmDeleteModal: React.FC = () => {
           className="max-h-36 overflow-y-auto p-3 rounded-xl border font-mono text-xs space-y-1"
           style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
         >
-          {deleteTarget.paths.map((p) => (
+          {deleteTarget.paths.slice(0, 50).map((p) => (
             <div key={p} className="truncate">
               {p}
             </div>
           ))}
+          {deleteTarget.paths.length > 50 && (
+            <div className="pt-1 font-sans" style={{ color: "var(--text-muted)" }}>
+              {dict.confirmDelete.moreItems.replace(
+                "{count}",
+                String(deleteTarget.paths.length - 50)
+              )}
+            </div>
+          )}
         </div>
 
         <div className="flex justify-end gap-2.5">

@@ -755,3 +755,84 @@ func TestFTPSClient_ExplicitTLS_SelfSignedSwitch(t *testing.T) {
 		t.Fatalf("FTPS Ping failed: %v", err)
 	}
 }
+
+func TestFTPClient_LargeDir_NoLogStorm_Stat_And_Cancel(t *testing.T) {
+	root := t.TempDir()
+	bigDir := filepath.Join(root, "big")
+	subDir := filepath.Join(bigDir, "nested")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	const fileCount = 1500
+	for i := 0; i < fileCount; i++ {
+		p := filepath.Join(bigDir, fmt.Sprintf("item_%04d.txt", i))
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatalf("write file: %v", err)
+		}
+	}
+
+	host, port, stop := startMiniFTPServer(t, root, nil, model.CharsetUTF8, "u", "p")
+	defer stop()
+
+	var logsMu sync.Mutex
+	var logs []model.LogEntry
+	c := protocol.NewFTPClient(protocol.DialOptions{
+		SessionID: "ftp-big",
+		Site: model.SiteConfig{
+			Protocol:    model.ProtocolFTP,
+			Host:        host,
+			Port:        port,
+			Username:    "u",
+			PassiveMode: true,
+		},
+		Secrets: model.SiteSecrets{Password: "p"},
+		LogHook: func(e model.LogEntry) {
+			logsMu.Lock()
+			logs = append(logs, e)
+			logsMu.Unlock()
+		},
+	})
+	if err := c.Connect(context.Background()); err != nil {
+		t.Fatalf("Connect failed: %v", err)
+	}
+	defer c.Close()
+
+	logsMu.Lock()
+	logsBeforeList := len(logs)
+	logsMu.Unlock()
+
+	entries, err := c.ListWithProgress(context.Background(), "/big", nil)
+	if err != nil {
+		t.Fatalf("ListWithProgress failed: %v", err)
+	}
+	if len(entries) != fileCount+1 {
+		t.Fatalf("expected %d entries, got %d", fileCount+1, len(entries))
+	}
+
+	logsMu.Lock()
+	listLogDelta := len(logs) - logsBeforeList
+	logsMu.Unlock()
+	if listLogDelta > 5 {
+		t.Fatalf("expected <= 5 summary logs for %d-entry LIST, got %d (log storm!)", fileCount, listLogDelta)
+	}
+
+	// Verify Stat differentiates dir vs file without MLST (miniFTPServer responds 213 to SIZE on dirs!)
+	dirSt, err := c.Stat(context.Background(), "/big/nested")
+	if err != nil || !dirSt.IsDir {
+		t.Fatalf("expected /big/nested Stat IsDir=true, got st=%+v err=%v", dirSt, err)
+	}
+	fileSt, err := c.Stat(context.Background(), "/big/item_0001.txt")
+	if err != nil || fileSt.IsDir || fileSt.Size != 1 {
+		t.Fatalf("expected /big/item_0001.txt Stat file size=1, got st=%+v err=%v", fileSt, err)
+	}
+	if _, err := c.Stat(context.Background(), "/big/does_not_exist.txt"); err == nil {
+		t.Fatalf("expected Stat error for missing path")
+	}
+
+	// Verify already-canceled context aborts ListWithProgress immediately
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.ListWithProgress(canceledCtx, "/big", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}

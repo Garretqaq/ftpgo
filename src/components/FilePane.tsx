@@ -10,7 +10,6 @@ import {
   Columns2,
   Copy,
   Download,
-  Edit3,
   Eye,
   EyeOff,
   File,
@@ -20,6 +19,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Loader2,
   Lock,
   PanelRight,
   Pencil,
@@ -30,7 +30,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  EditorService,
   Entry,
   LocalFSService,
   SessionService,
@@ -48,7 +47,15 @@ import {
   splitPathSegments,
 } from "../utils/format";
 import { useAppStore } from "../stores/useAppStore";
-import { ConnectionTab, SortField, useTabsStore } from "../stores/useTabsStore";
+import {
+  ConnectionTab,
+  findRemoteEntryByPath,
+  getRemoteEntryAt,
+  SortField,
+  useTabsStore,
+} from "../stores/useTabsStore";
+
+const nameCollator = new Intl.Collator(undefined, { sensitivity: "base" });
 
 interface FilePaneProps {
   tab: ConnectionTab;
@@ -93,6 +100,9 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
   const {
     navigateLocal,
     navigateRemote,
+    reloadRemoteView,
+    loadRemotePage,
+    cancelRemoteLoad,
     goBack,
     goForward,
     refreshPane,
@@ -102,6 +112,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
 
   const [editingPath, setEditingPath] = useState(false);
   const [pathDraft, setPathDraft] = useState(pane.path);
+  const [filterDraft, setFilterDraft] = useState(pane.filter);
   const [creatingKind, setCreatingKind] = useState<"folder" | "file" | null>(null);
   const [createName, setCreateName] = useState("");
   const [renamingPath, setRenamingPath] = useState<string>("");
@@ -114,39 +125,26 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
   const filterInputRef = useRef<HTMLInputElement>(null);
   const pathInputRef = useRef<HTMLInputElement>(null);
   const renameSubmittingRef = useRef(false);
+  const filterTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setPathDraft(pane.path);
   }, [pane.path]);
 
   useEffect(() => {
-    const onShortcut = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ action: string; side?: string }>).detail;
-      if (!detail || (detail.side && detail.side !== side)) return;
-      if (focusedPane !== side) return;
-      if (detail.action === "focus-filter") filterInputRef.current?.focus();
-      if (detail.action === "focus-path") {
-        setPathDraft(pane.path);
-        setEditingPath(true);
-        setTimeout(() => pathInputRef.current?.select(), 0);
-      }
-      if (detail.action === "new-folder") {
-        setCreatingKind("folder");
-        setCreateName("");
-      }
-      if (detail.action === "rename" && pane.selected.length === 1) {
-        const target = pane.entries.find((e) => e.path === pane.selected[0]);
-        if (target) {
-          setRenamingPath(target.path);
-          setRenameDraft(target.name);
-        }
+    setFilterDraft(pane.filter);
+  }, [pane.filter]);
+
+  useEffect(() => {
+    return () => {
+      if (filterTimerRef.current !== null) {
+        window.clearTimeout(filterTimerRef.current);
       }
     };
-    window.addEventListener("ftpgo:pane-action", onShortcut);
-    return () => window.removeEventListener("ftpgo:pane-action", onShortcut);
-  }, [focusedPane, side, pane.path, pane.selected, pane.entries]);
+  }, []);
 
-  const visibleEntries = useMemo(() => {
+  const visibleLocalEntries = useMemo(() => {
+    if (isRemote) return [] as Entry[];
     const q = pane.filter.trim().toLowerCase();
     const list = pane.entries.filter((e) => {
       if (!pane.showHidden && e.name.startsWith(".")) return false;
@@ -167,55 +165,221 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
           cmp = (a.modTime || "").localeCompare(b.modTime || "");
           break;
         default:
-          cmp = a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+          cmp = nameCollator.compare(a.name, b.name);
       }
       return pane.sortDir === "asc" ? cmp : -cmp;
     });
     return list;
-  }, [pane.entries, pane.showHidden, pane.filter, pane.sortField, pane.sortDir]);
+  }, [isRemote, pane.entries, pane.showHidden, pane.filter, pane.sortField, pane.sortDir]);
+
+  const rowCount = isRemote ? pane.matchCount : visibleLocalEntries.length;
+
+  const selectedSet = useMemo(() => new Set(pane.selected), [pane.selected]);
+  const excludedSet = useMemo(() => new Set(pane.excludedPaths), [pane.excludedPaths]);
+
+  const selectedCount = pane.selectAllMode
+    ? Math.max(0, rowCount - pane.excludedPaths.length)
+    : pane.selected.length;
+
+  const isPathSelected = (p: string) =>
+    pane.selectAllMode ? !excludedSet.has(p) : selectedSet.has(p);
 
   const virtualizer = useVirtualizer({
-    count: visibleEntries.length,
+    count: rowCount,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 34,
     overscan: 12,
   });
+
+  const virtualItems = virtualizer.getVirtualItems();
+
+  useEffect(() => {
+    if (!isRemote || !tab.sessionId || pane.matchCount === 0 || virtualItems.length === 0) {
+      return;
+    }
+    const first = virtualItems[0]!.index;
+    const last = virtualItems[virtualItems.length - 1]!.index;
+    const totalPages = Math.ceil(pane.matchCount / pane.pageSize);
+    const minPage = Math.max(0, Math.floor(first / pane.pageSize) - 1);
+    const maxPage = Math.min(totalPages - 1, Math.floor(last / pane.pageSize) + 1);
+    for (let p = minPage; p <= maxPage; p++) {
+      if (!pane.pageCache[p]) {
+        void loadRemotePage(tab.id, p);
+      }
+    }
+  }, [
+    isRemote,
+    tab.id,
+    tab.sessionId,
+    pane.matchCount,
+    pane.pageSize,
+    pane.pageCache,
+    virtualItems,
+    loadRemotePage,
+  ]);
+
+  useEffect(() => {
+    const onShortcut = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ action: string; side?: string }>).detail;
+      if (!detail || (detail.side && detail.side !== side)) return;
+      if (focusedPane !== side) return;
+      if (detail.action === "focus-filter") filterInputRef.current?.focus();
+      if (detail.action === "focus-path") {
+        setPathDraft(pane.path);
+        setEditingPath(true);
+        setTimeout(() => pathInputRef.current?.select(), 0);
+      }
+      if (detail.action === "new-folder") {
+        setCreatingKind("folder");
+        setCreateName("");
+      }
+      if (detail.action === "select-all") {
+        if (isRemote) {
+          updatePane(tab.id, "remote", {
+            selectAllMode: true,
+            excludedPaths: [],
+            selected: [],
+          });
+        } else {
+          updatePane(tab.id, "local", {
+            selectAllMode: false,
+            excludedPaths: [],
+            selected: visibleLocalEntries.map((e) => e.path),
+          });
+        }
+      }
+      if (detail.action === "rename" && pane.selected.length === 1 && !pane.selectAllMode) {
+        const target = isRemote
+          ? findRemoteEntryByPath(pane, pane.selected[0]!)
+          : pane.entries.find((e) => e.path === pane.selected[0]);
+        if (target) {
+          setRenamingPath(target.path);
+          setRenameDraft(target.name);
+        }
+      }
+    };
+    window.addEventListener("ftpgo:pane-action", onShortcut);
+    return () => window.removeEventListener("ftpgo:pane-action", onShortcut);
+  }, [
+    focusedPane,
+    side,
+    isRemote,
+    tab.id,
+    pane,
+    visibleLocalEntries,
+    updatePane,
+  ]);
 
   const navigateTo = async (target: string) => {
     if (isRemote) await navigateRemote(tab.id, target);
     else await navigateLocal(tab.id, target);
   };
 
-  const handleSort = (field: SortField) => {
-    if (pane.sortField === field) {
-      updatePane(tab.id, side, { sortDir: pane.sortDir === "asc" ? "desc" : "asc" });
-    } else {
-      updatePane(tab.id, side, { sortField: field, sortDir: "asc" });
+  const handleFilterInputChange = (val: string) => {
+    setFilterDraft(val);
+    if (filterTimerRef.current !== null) {
+      window.clearTimeout(filterTimerRef.current);
+    }
+    filterTimerRef.current = window.setTimeout(() => {
+      filterTimerRef.current = null;
+      updatePane(tab.id, side, { filter: val, selectAllMode: false, excludedPaths: [], selected: [] });
+      if (isRemote && tab.sessionId) {
+        void reloadRemoteView(tab.id, false);
+      }
+    }, 150);
+  };
+
+  const clearFilterImmediate = () => {
+    if (filterTimerRef.current !== null) {
+      window.clearTimeout(filterTimerRef.current);
+      filterTimerRef.current = null;
+    }
+    setFilterDraft("");
+    updatePane(tab.id, side, { filter: "", selectAllMode: false, excludedPaths: [], selected: [] });
+    if (isRemote && tab.sessionId) {
+      void reloadRemoteView(tab.id, false);
     }
   };
 
-  const handleRowClick = (e: React.MouseEvent, entry: Entry) => {
+  const handleSort = (field: SortField) => {
+    const nextDir =
+      pane.sortField === field ? (pane.sortDir === "asc" ? "desc" : "asc") : "asc";
+    updatePane(tab.id, side, { sortField: field, sortDir: nextDir });
+    if (isRemote && tab.sessionId) {
+      void reloadRemoteView(tab.id, false);
+    }
+  };
+
+  const findIndexInCache = (targetPath: string): number => {
+    for (const pageIdx of pane.pageOrder) {
+      const items = pane.pageCache[pageIdx];
+      if (!items) continue;
+      const offset = items.findIndex((x) => x.path === targetPath);
+      if (offset >= 0) return pageIdx * pane.pageSize + offset;
+    }
+    return -1;
+  };
+
+  const handleRowClick = (e: React.MouseEvent, entry: Entry, rowIndex: number) => {
     setFocusedPane(side);
     const meta = e.metaKey || e.ctrlKey;
     if (e.shiftKey && pane.anchorPath) {
-      const idxA = visibleEntries.findIndex((x) => x.path === pane.anchorPath);
-      const idxB = visibleEntries.findIndex((x) => x.path === entry.path);
-      if (idxA >= 0 && idxB >= 0) {
-        const [start, end] = idxA < idxB ? [idxA, idxB] : [idxB, idxA];
-        const range = visibleEntries.slice(start, end + 1).map((x) => x.path);
-        updatePane(tab.id, side, { selected: range });
-        return;
+      if (isRemote) {
+        const idxA = findIndexInCache(pane.anchorPath);
+        const idxB = rowIndex;
+        if (idxA >= 0 && idxB >= 0) {
+          const [start, end] = idxA < idxB ? [idxA, idxB] : [idxB, idxA];
+          const range: string[] = [];
+          for (let i = start; i <= end; i++) {
+            const it = getRemoteEntryAt(pane, i);
+            if (it) range.push(it.path);
+          }
+          if (range.length > 0) {
+            updatePane(tab.id, side, {
+              selected: range,
+              selectAllMode: false,
+              excludedPaths: [],
+            });
+            return;
+          }
+        }
+      } else {
+        const idxA = visibleLocalEntries.findIndex((x) => x.path === pane.anchorPath);
+        const idxB = rowIndex;
+        if (idxA >= 0 && idxB >= 0) {
+          const [start, end] = idxA < idxB ? [idxA, idxB] : [idxB, idxA];
+          const range = visibleLocalEntries.slice(start, end + 1).map((x) => x.path);
+          updatePane(tab.id, side, {
+            selected: range,
+            selectAllMode: false,
+            excludedPaths: [],
+          });
+          return;
+        }
       }
     }
     if (meta) {
-      const exists = pane.selected.includes(entry.path);
+      if (pane.selectAllMode) {
+        const excluded = excludedSet.has(entry.path);
+        const nextExcluded = excluded
+          ? pane.excludedPaths.filter((p) => p !== entry.path)
+          : [...pane.excludedPaths, entry.path];
+        updatePane(tab.id, side, { excludedPaths: nextExcluded, anchorPath: entry.path });
+        return;
+      }
+      const exists = selectedSet.has(entry.path);
       const next = exists
         ? pane.selected.filter((p) => p !== entry.path)
         : [...pane.selected, entry.path];
       updatePane(tab.id, side, { selected: next, anchorPath: entry.path });
       return;
     }
-    updatePane(tab.id, side, { selected: [entry.path], anchorPath: entry.path });
+    updatePane(tab.id, side, {
+      selected: [entry.path],
+      anchorPath: entry.path,
+      selectAllMode: false,
+      excludedPaths: [],
+    });
   };
 
   const handleRowDoubleClick = async (entry: Entry) => {
@@ -225,7 +389,12 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
     }
     if (isRemote) {
       if (tab.sessionId) {
-        setPreviewTarget({ sessionId: tab.sessionId, remotePath: entry.path });
+        setPreviewTarget({
+          scope: "remote",
+          sessionId: tab.sessionId,
+          path: entry.path,
+          siteName: tab.title,
+        });
       }
     } else {
       try {
@@ -246,14 +415,17 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
         const target = joinRemotePath(pane.path, name);
         if (creatingKind === "folder") await SessionService.mkdir(tab.sessionId, target);
         else await SessionService.createFile(tab.sessionId, target);
+        setCreatingKind(null);
+        setCreateName("");
+        await reloadRemoteView(tab.id, false);
       } else {
         const target = joinLocalPath(pane.path, name);
         if (creatingKind === "folder") await LocalFSService.mkdir(target);
         else await LocalFSService.createFile(target);
+        setCreatingKind(null);
+        setCreateName("");
+        await refreshPane(tab.id, side);
       }
-      setCreatingKind(null);
-      setCreateName("");
-      await refreshPane(tab.id, side);
     } catch (err) {
       addToast("error", formatErrorMessage(err, settings.language));
     }
@@ -273,18 +445,34 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
           entry.path,
           joinRemotePath(parentRemotePath(entry.path), nextName)
         );
+        await reloadRemoteView(tab.id, false);
       } else {
         await LocalFSService.rename(
           entry.path,
           joinLocalPath(parentLocalPath(entry.path), nextName)
         );
+        await refreshPane(tab.id, side);
       }
-      await refreshPane(tab.id, side);
     } catch (err) {
       addToast("error", formatErrorMessage(err, settings.language));
     } finally {
       renameSubmittingRef.current = false;
     }
+  };
+
+  const resolveSelectedPaths = async (fallbackEntry?: Entry): Promise<string[]> => {
+    if (isRemote && pane.selectAllMode && tab.sessionId) {
+      const resolved = await SessionService.resolveRemoteSelection(
+        tab.sessionId,
+        pane.path,
+        pane.filter,
+        pane.showHidden,
+        pane.excludedPaths
+      );
+      return resolved ?? [];
+    }
+    if (pane.selected.length > 0) return pane.selected;
+    return fallbackEntry ? [fallbackEntry.path] : [];
   };
 
   const triggerTransfer = async (paths: string[], dir: "upload" | "download", targetDir?: string) => {
@@ -293,7 +481,11 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
       if (dir === "upload") {
         await TransferService.enqueueUpload(tab.sessionId, paths, targetDir || tab.remote.path);
       } else {
-        await TransferService.enqueueDownload(tab.sessionId, paths, targetDir || tab.local.path);
+        const defaultDest =
+          viewMode === "single"
+            ? tab.siteSnapshot?.defaultLocalDir || settings.defaultDownloadDir.trim() || tab.local.path
+            : tab.local.path || settings.defaultDownloadDir.trim();
+        await TransferService.enqueueDownload(tab.sessionId, paths, targetDir || defaultDest || "");
       }
     } catch (err) {
       addToast("error", formatErrorMessage(err, settings.language));
@@ -301,7 +493,24 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
   };
 
   const handleDragStart = (e: React.DragEvent, entry: Entry) => {
-    const paths = pane.selected.includes(entry.path) ? pane.selected : [entry.path];
+    if (isRemote && pane.selectAllMode && !excludedSet.has(entry.path)) {
+      e.dataTransfer.setData(
+        "application/x-ftpgo-items",
+        JSON.stringify({
+          sourceSide: side,
+          tabId: tab.id,
+          paths: [],
+          selectAllMode: true,
+          remotePath: pane.path,
+          filter: pane.filter,
+          showHidden: pane.showHidden,
+          excludedPaths: pane.excludedPaths,
+        })
+      );
+      e.dataTransfer.effectAllowed = "copy";
+      return;
+    }
+    const paths = selectedSet.has(entry.path) ? pane.selected : [entry.path];
     e.dataTransfer.setData(
       "application/x-ftpgo-items",
       JSON.stringify({ sourceSide: side, tabId: tab.id, paths })
@@ -322,12 +531,28 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
         sourceSide: "local" | "remote";
         tabId: string;
         paths: string[];
+        selectAllMode?: boolean;
+        remotePath?: string;
+        filter?: string;
+        showHidden?: boolean;
+        excludedPaths?: string[];
       };
       if (payload.tabId !== tab.id || payload.sourceSide === side) return;
+      let resolvedPaths = payload.paths;
+      if (payload.selectAllMode && payload.sourceSide === "remote" && tab.sessionId) {
+        resolvedPaths =
+          (await SessionService.resolveRemoteSelection(
+            tab.sessionId,
+            payload.remotePath || tab.remote.path,
+            payload.filter || "",
+            Boolean(payload.showHidden),
+            payload.excludedPaths || []
+          )) ?? [];
+      }
       if (isRemote && payload.sourceSide === "local") {
-        await triggerTransfer(payload.paths, "upload", targetDir || pane.path);
+        await triggerTransfer(resolvedPaths, "upload", targetDir || pane.path);
       } else if (!isRemote && payload.sourceSide === "remote") {
-        await triggerTransfer(payload.paths, "download", targetDir || pane.path);
+        await triggerTransfer(resolvedPaths, "download", targetDir || pane.path);
       }
     } catch {
       // ignore malformed drop payload
@@ -346,6 +571,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
   const segments = splitPathSegments(pane.path, isRemote);
   const isFocused = focusedPane === side;
   const remoteDisconnected = isRemote && !tab.sessionId;
+  const totalItemsCount = isRemote ? pane.totalCount : pane.entries.length;
 
   return (
     <div
@@ -427,7 +653,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
             <ArrowUp className="w-3.5 h-3.5" />
           </button>
           <button
-            onClick={() => void refreshPane(tab.id, side)}
+            onClick={() => void refreshPane(tab.id, side, true)}
             disabled={remoteDisconnected}
             title={dict.common.refresh}
             className="p-1.5 rounded-md hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-30 cursor-pointer transition-colors"
@@ -458,7 +684,18 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
             <FilePlus className="w-3.5 h-3.5" />
           </button>
           <button
-            onClick={() => updatePane(tab.id, side, { showHidden: !pane.showHidden })}
+            onClick={() => {
+              const nextShowHidden = !pane.showHidden;
+              updatePane(tab.id, side, {
+                showHidden: nextShowHidden,
+                selectAllMode: false,
+                excludedPaths: [],
+                selected: [],
+              });
+              if (isRemote && tab.sessionId) {
+                void reloadRemoteView(tab.id, false);
+              }
+            }}
             title={dict.pane.showHidden}
             className="p-1.5 rounded-md hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer transition-colors"
             style={{
@@ -581,15 +818,15 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
           <Search className="w-3 h-3 opacity-45 shrink-0" />
           <input
             ref={filterInputRef}
-            value={pane.filter}
-            onChange={(e) => updatePane(tab.id, side, { filter: e.target.value })}
+            value={filterDraft}
+            onChange={(e) => handleFilterInputChange(e.target.value)}
             placeholder={dict.pane.filterPlaceholder}
             className="w-full bg-transparent outline-none text-xs"
           />
-          {pane.filter && (
+          {filterDraft && (
             <button
               type="button"
-              onClick={() => updatePane(tab.id, side, { filter: "" })}
+              onClick={clearFilterImmediate}
               className="opacity-50 hover:opacity-100 cursor-pointer"
             >
               <X className="w-3 h-3" />
@@ -655,6 +892,8 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
           className="w-20 flex items-center justify-end gap-1 cursor-pointer hover:text-[var(--text-primary)]"
         >
           <span>{dict.pane.colSize}</span>
+          {pane.sortField === "size" &&
+            (pane.sortDir === "asc" ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
         </button>
         {isRemote && (
           <button
@@ -662,6 +901,8 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
             className="w-16 flex items-center justify-center gap-1 cursor-pointer hover:text-[var(--text-primary)]"
           >
             <span>{dict.pane.colMode}</span>
+            {pane.sortField === "mode" &&
+              (pane.sortDir === "asc" ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
           </button>
         )}
         <button
@@ -669,6 +910,8 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
           className="w-36 flex items-center justify-end gap-1 cursor-pointer hover:text-[var(--text-primary)]"
         >
           <span>{dict.pane.colModified}</span>
+          {pane.sortField === "modTime" &&
+            (pane.sortDir === "asc" ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
         </button>
       </div>
 
@@ -699,7 +942,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
         <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-xs text-red-500">
           <div>{pane.error}</div>
           <button
-            onClick={() => void refreshPane(tab.id, side)}
+            onClick={() => void refreshPane(tab.id, side, true)}
             className="ftpgo-btn-secondary px-3.5 h-8 rounded-lg cursor-pointer"
           >
             {dict.common.refresh}
@@ -714,16 +957,78 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
           }}
           className="flex-1 overflow-y-auto relative"
         >
-          {visibleEntries.length === 0 ? (
-            <div className="h-full flex items-center justify-center text-xs" style={{ color: "var(--text-muted)" }}>
-              {pane.loading ? dict.common.loading : dict.common.empty}
+          {isRemote && pane.loading && rowCount > 0 && (
+            <div
+              className="sticky top-2 z-10 mx-auto w-fit px-3 py-1 rounded-full border shadow-sm flex items-center gap-2 text-xs backdrop-blur-sm"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-color)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: "var(--primary)" }} />
+              <span>
+                {pane.loadingProgressCount > 0
+                  ? dict.pane.loadingRemoteCount.replace("{count}", String(pane.loadingProgressCount))
+                  : dict.common.loading}
+              </span>
+              <button
+                type="button"
+                onClick={() => void cancelRemoteLoad(tab.id)}
+                className="px-2 py-0.5 rounded bg-red-500/10 text-red-500 hover:bg-red-500/20 font-medium cursor-pointer"
+              >
+                {dict.pane.cancelLoad}
+              </button>
+            </div>
+          )}
+
+          {rowCount === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center gap-3 text-xs" style={{ color: "var(--text-muted)" }}>
+              {pane.loading ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" style={{ color: "var(--primary)" }} />
+                  <div>
+                    {isRemote && pane.loadingProgressCount > 0
+                      ? dict.pane.loadingRemoteCount.replace("{count}", String(pane.loadingProgressCount))
+                      : dict.common.loading}
+                  </div>
+                  {isRemote && (
+                    <button
+                      type="button"
+                      onClick={() => void cancelRemoteLoad(tab.id)}
+                      className="ftpgo-btn-secondary px-3 h-7 rounded-lg text-xs cursor-pointer"
+                    >
+                      {dict.pane.cancelLoad}
+                    </button>
+                  )}
+                </>
+              ) : (
+                dict.common.empty
+              )}
             </div>
           ) : (
             <div style={{ height: `${virtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
-              {virtualizer.getVirtualItems().map((vRow) => {
-                const entry = visibleEntries[vRow.index];
-                if (!entry) return null;
-                const selected = pane.selected.includes(entry.path);
+              {virtualItems.map((vRow) => {
+                const entry = isRemote
+                  ? getRemoteEntryAt(pane, vRow.index)
+                  : visibleLocalEntries[vRow.index];
+
+                if (!entry) {
+                  return (
+                    <div
+                      key={`placeholder-${vRow.index}`}
+                      className="absolute top-0 left-0 w-full flex items-center px-3.5 h-[34px]"
+                      style={{ transform: `translateY(${vRow.start}px)` }}
+                    >
+                      <div
+                        className="h-3.5 w-48 rounded animate-pulse"
+                        style={{ backgroundColor: "var(--bg-subtle)" }}
+                      />
+                    </div>
+                  );
+                }
+
+                const selected = isPathSelected(entry.path);
                 const isDropFolder = dropTargetDir === entry.path;
 
                 return (
@@ -741,13 +1046,18 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                     onDrop={(e) => {
                       if (entry.isDir) void handleDropOnTarget(e, entry.path);
                     }}
-                    onClick={(e) => handleRowClick(e, entry)}
+                    onClick={(e) => handleRowClick(e, entry, vRow.index)}
                     onDoubleClick={() => void handleRowDoubleClick(entry)}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
-                      if (!pane.selected.includes(entry.path)) {
-                        updatePane(tab.id, side, { selected: [entry.path], anchorPath: entry.path });
+                      if (!isPathSelected(entry.path)) {
+                        updatePane(tab.id, side, {
+                          selected: [entry.path],
+                          anchorPath: entry.path,
+                          selectAllMode: false,
+                          excludedPaths: [],
+                        });
                       }
                       setContextMenu({ x: e.clientX, y: e.clientY, entry });
                     }}
@@ -782,14 +1092,24 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                       )}
 
                       {/* Hover Quick Actions */}
-                      {!renamingPath && tab.sessionId && (
+                      {!renamingPath && (
                         <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity shrink-0">
-                          {isRemote && !entry.isDir && (
+                          {!entry.isDir && (isRemote ? Boolean(tab.sessionId) : true) && (
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setPreviewTarget({ sessionId: tab.sessionId, remotePath: entry.path });
+                                if (isRemote) {
+                                  if (!tab.sessionId) return;
+                                  setPreviewTarget({
+                                    scope: "remote",
+                                    sessionId: tab.sessionId,
+                                    path: entry.path,
+                                    siteName: tab.title,
+                                  });
+                                } else {
+                                  setPreviewTarget({ scope: "local", path: entry.path });
+                                }
                               }}
                               title={dict.pane.previewEdit}
                               className="p-1 rounded hover:bg-black/8 dark:hover:bg-white/10 cursor-pointer"
@@ -797,21 +1117,23 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                               <Eye className="w-3.5 h-3.5 opacity-75" />
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void triggerTransfer([entry.path], isRemote ? "download" : "upload");
-                            }}
-                            title={isRemote ? dict.pane.download : dict.pane.upload}
-                            className="p-1 rounded hover:bg-black/8 dark:hover:bg-white/10 cursor-pointer"
-                          >
-                            {isRemote ? (
-                              <Download className="w-3.5 h-3.5" style={{ color: "var(--download)" }} />
-                            ) : (
-                              <Upload className="w-3.5 h-3.5" style={{ color: "var(--upload)" }} />
-                            )}
-                          </button>
+                          {tab.sessionId && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void triggerTransfer([entry.path], isRemote ? "download" : "upload");
+                              }}
+                              title={isRemote ? dict.pane.download : dict.pane.upload}
+                              className="p-1 rounded hover:bg-black/8 dark:hover:bg-white/10 cursor-pointer"
+                            >
+                              {isRemote ? (
+                                <Download className="w-3.5 h-3.5" style={{ color: "var(--download)" }} />
+                              ) : (
+                                <Upload className="w-3.5 h-3.5" style={{ color: "var(--upload)" }} />
+                              )}
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -833,6 +1155,40 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
           )}
         </div>
       )}
+
+      {/* Footer Status Bar */}
+      <div
+        className="h-6 px-3 border-t shrink-0 flex items-center justify-between text-[11px] tabular-nums"
+        style={{
+          backgroundColor: "var(--bg-sidebar)",
+          borderColor: "var(--border-color)",
+          color: "var(--text-muted)",
+        }}
+      >
+        <div className="flex items-center gap-2 truncate">
+          <span>
+            {pane.filter.trim() || (!pane.showHidden && totalItemsCount !== rowCount)
+              ? dict.pane.statusFiltered
+                  .replace("{match}", rowCount.toLocaleString())
+                  .replace("{total}", totalItemsCount.toLocaleString())
+              : dict.pane.statusItems.replace("{total}", totalItemsCount.toLocaleString())}
+          </span>
+          {selectedCount > 0 && (
+            <>
+              <span>·</span>
+              <span style={{ color: "var(--primary)" }}>
+                {dict.pane.statusSelected.replace("{count}", selectedCount.toLocaleString())}
+              </span>
+            </>
+          )}
+        </div>
+        {isRemote && tab.sessionId && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span>{pane.fromCache ? dict.pane.statusCached : dict.pane.statusLive}</span>
+            {pane.loadElapsedMs > 0 && <span>· {pane.loadElapsedMs}ms</span>}
+          </div>
+        )}
+      </div>
 
       {/* Drop Overlay */}
       {dropActive && (
@@ -872,9 +1228,12 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                 {isRemote ? (
                   <button
                     onClick={() => {
-                      const paths = pane.selected.length ? pane.selected : [contextMenu.entry!.path];
-                      void triggerTransfer(paths, "download");
+                      const fallback = contextMenu.entry!;
                       setContextMenu(null);
+                      void (async () => {
+                        const paths = await resolveSelectedPaths(fallback);
+                        await triggerTransfer(paths, "download");
+                      })();
                     }}
                     className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer font-medium"
                   >
@@ -897,37 +1256,37 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                 )}
 
                 {isRemote && !contextMenu.entry.isDir && tab.sessionId && (
-                  <>
-                    <button
-                      onClick={() => {
-                        setPreviewTarget({ sessionId: tab.sessionId, remotePath: contextMenu.entry!.path });
-                        setContextMenu(null);
-                      }}
-                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>{dict.pane.previewEdit}</span>
-                    </button>
-                    <button
-                      onClick={async () => {
-                        const targetPath = contextMenu.entry!.path;
-                        setContextMenu(null);
-                        try {
-                          await EditorService.openWithExternalEditor(tab.sessionId, targetPath, "");
-                        } catch (err) {
-                          addToast("error", formatErrorMessage(err, settings.language));
-                        }
-                      }}
-                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>{dict.pane.externalEdit}</span>
-                    </button>
-                  </>
+                  <button
+                    onClick={() => {
+                      setPreviewTarget({
+                        scope: "remote",
+                        sessionId: tab.sessionId,
+                        path: contextMenu.entry!.path,
+                        siteName: tab.title,
+                      });
+                      setContextMenu(null);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>{dict.pane.previewEdit}</span>
+                  </button>
                 )}
 
                 {!isRemote && (
                   <>
+                    {!contextMenu.entry.isDir && (
+                      <button
+                        onClick={() => {
+                          setPreviewTarget({ scope: "local", path: contextMenu.entry!.path });
+                          setContextMenu(null);
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>{dict.pane.previewEdit}</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => {
                         void LocalFSService.openInOS(contextMenu.entry!.path);
@@ -968,13 +1327,16 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                 {isRemote && tab.sessionId && tab.siteSnapshot?.protocol === "sftp" && (
                   <button
                     onClick={() => {
-                      const paths = pane.selected.length ? pane.selected : [contextMenu.entry!.path];
-                      setChmodTarget({
-                        sessionId: tab.sessionId,
-                        paths,
-                        initialMode: contextMenu.entry!.mode || "0644",
-                      });
+                      const fallback = contextMenu.entry!;
                       setContextMenu(null);
+                      void (async () => {
+                        const paths = await resolveSelectedPaths(fallback);
+                        setChmodTarget({
+                          sessionId: tab.sessionId,
+                          paths,
+                          initialMode: fallback.mode || "0644",
+                        });
+                      })();
                     }}
                     className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                   >
@@ -1018,14 +1380,17 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
 
                 <button
                   onClick={() => {
-                    const paths = pane.selected.length ? pane.selected : [contextMenu.entry!.path];
-                    setDeleteTarget({
-                      scope: side,
-                      sessionId: tab.sessionId,
-                      paths,
-                      isProd: isRemote && tab.envTag === "prod",
-                    });
+                    const fallback = contextMenu.entry!;
                     setContextMenu(null);
+                    void (async () => {
+                      const paths = await resolveSelectedPaths(fallback);
+                      setDeleteTarget({
+                        scope: side,
+                        sessionId: tab.sessionId,
+                        paths,
+                        isProd: isRemote && tab.envTag === "prod",
+                      });
+                    })();
                   }}
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer"
                 >
@@ -1061,7 +1426,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                 </button>
                 <button
                   onClick={() => {
-                    void refreshPane(tab.id, side);
+                    void refreshPane(tab.id, side, true);
                     setContextMenu(null);
                   }}
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"

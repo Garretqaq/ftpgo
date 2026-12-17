@@ -10,10 +10,9 @@ import (
 	"ftpgo/internal/store"
 )
 
-func TestSiteStore_SaveListDelete_SecretsOnlyInKeyring(t *testing.T) {
+func TestSiteStore_SaveListDelete_LocalCredentialsFile(t *testing.T) {
 	dir := t.TempDir()
-	kr := store.NewMemoryKeyring()
-	s := store.NewSiteStore(dir, kr)
+	s := store.NewSiteStore(dir)
 
 	grp, err := s.SaveGroup(model.SiteGroup{Name: "生产环境", SortOrder: 1})
 	if err != nil {
@@ -54,13 +53,29 @@ func TestSiteStore_SaveListDelete_SecretsOnlyInKeyring(t *testing.T) {
 		t.Fatalf("sites.json leaked plaintext secrets:\n%s", text)
 	}
 
-	// Verify secrets are retrievable via keyring
-	sec, err := s.LoadSecrets(site.ID)
+	// Verify secrets are retrievable across reloads from credentials.json
+	sReloaded := store.NewSiteStore(dir)
+	sec, err := sReloaded.LoadSecrets(site.ID)
 	if err != nil {
 		t.Fatalf("LoadSecrets failed: %v", err)
 	}
 	if sec.Password != "super-secret-pass-987" || sec.Passphrase != "key-phrase-xyz" {
-		t.Fatalf("unexpected secrets from keyring: %+v", sec)
+		t.Fatalf("unexpected secrets from local credentials: %+v", sec)
+	}
+
+	// Clearing password when HasPassword=false removes stored password
+	clearedSite := site
+	clearedSite.HasPassword = false
+	updatedSite, err := s.SaveSite(clearedSite, model.SiteSecrets{Password: ""})
+	if err != nil {
+		t.Fatalf("SaveSite clear password failed: %v", err)
+	}
+	if updatedSite.HasPassword || !updatedSite.HasPassphrase {
+		t.Fatalf("expected HasPassword=false and HasPassphrase=true, got %+v", updatedSite)
+	}
+	secCleared, err := s.LoadSecrets(site.ID)
+	if err != nil || secCleared.Password != "" || secCleared.Passphrase != "key-phrase-xyz" {
+		t.Fatalf("unexpected secrets after clearing password: %+v err=%v", secCleared, err)
 	}
 
 	// List must return persisted group and site
@@ -94,7 +109,7 @@ func TestSiteStore_SaveListDelete_SecretsOnlyInKeyring(t *testing.T) {
 
 func TestSiteStore_ExportRedacted_And_ImportNoOverwrite(t *testing.T) {
 	dir1 := t.TempDir()
-	s1 := store.NewSiteStore(dir1, store.NewMemoryKeyring())
+	s1 := store.NewSiteStore(dir1)
 
 	grp, _ := s1.SaveGroup(model.SiteGroup{Name: "工作"})
 	site, _ := s1.SaveSite(model.SiteConfig{
@@ -170,13 +185,14 @@ func TestSettingsStore_DefaultsAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load defaults failed: %v", err)
 	}
-	if def.Theme != "system" || def.Language != "zh-CN" || def.MaxConcurrency != 3 || !def.AutoUploadOnSave || def.KeepAliveSeconds != 30 {
+	if def.Theme != "system" || def.Language != "zh-CN" || def.MaxConcurrency != 3 || def.KeepAliveSeconds != 30 || def.DefaultDownloadDir != "" {
 		t.Fatalf("unexpected defaults: %+v", def)
 	}
 
 	def.Theme = "dark"
 	def.Language = "en-US"
 	def.MaxConcurrency = 5
+	def.DefaultDownloadDir = "  /tmp/my-downloads  "
 	def.WindowBounds = model.WindowBounds{Width: 1400, Height: 900, Saved: true}
 	if err := ss.Save(def); err != nil {
 		t.Fatalf("Save failed: %v", err)
@@ -186,7 +202,7 @@ func TestSettingsStore_DefaultsAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Reload failed: %v", err)
 	}
-	if reloaded.Theme != "dark" || reloaded.Language != "en-US" || reloaded.MaxConcurrency != 5 || reloaded.WindowBounds.Width != 1400 {
+	if reloaded.Theme != "dark" || reloaded.Language != "en-US" || reloaded.MaxConcurrency != 5 || reloaded.DefaultDownloadDir != "/tmp/my-downloads" || reloaded.WindowBounds.Width != 1400 {
 		t.Fatalf("unexpected reloaded settings: %+v", reloaded)
 	}
 }
