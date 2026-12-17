@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import {
-  BookmarkPlus,
+  ArrowUpDown,
   Columns2,
   Globe,
   Monitor,
@@ -12,29 +12,24 @@ import {
   Settings,
   Sun,
   X,
-  Zap,
 } from "lucide-react";
-import { useI18n, formatErrorMessage } from "../i18n";
+import { useI18n } from "../i18n";
 import { useAppStore } from "../stores/useAppStore";
 import { useTabsStore } from "../stores/useTabsStore";
-import { ProtocolType } from "../mygo";
-import { Select } from "./Select";
+import { useTransferStore } from "../stores/useTransferStore";
 
 export const TopBar: React.FC = () => {
   const dict = useI18n();
   const {
     settings,
+    activeNav,
+    setActiveNav,
     sidebarOpen,
     setSidebarOpen,
     viewMode,
     setViewMode,
-    quickConnectOpen,
-    setQuickConnectOpen,
     cycleTheme,
     toggleLanguage,
-    setSettingsOpen,
-    openSiteModal,
-    addToast,
   } = useAppStore();
 
   const {
@@ -47,73 +42,19 @@ export const TopBar: React.FC = () => {
     duplicateTab,
     reconnectTab,
     reorderTabs,
-    quickConnectInTab,
   } = useTabsStore();
+
+  const tasks = useTransferStore((s) => s.tasks);
+  const activeTaskCount = tasks.filter(
+    (t) =>
+      t.status === "running" ||
+      t.status === "queued" ||
+      t.status === "scanning" ||
+      t.status === "conflict"
+  ).length;
 
   const [dragTabId, setDragTabId] = useState<string>("");
   const [tabMenu, setTabMenu] = useState<{ tabId: string; x: number; y: number } | null>(null);
-
-  const [qProto, setQProto] = useState<ProtocolType>("sftp");
-  const [qHost, setQHost] = useState("");
-  const [qPort, setQPort] = useState("22");
-  const [qUser, setQUser] = useState("root");
-  const [qPass, setQPass] = useState("");
-  const [qLoading, setQLoading] = useState(false);
-
-  const activeTab = tabs.find((t) => t.id === activeTabId);
-
-  const handleProtoChange = (p: ProtocolType) => {
-    setQProto(p);
-    if (p === "sftp") setQPort("22");
-    else setQPort("21");
-  };
-
-  const handleQuickConnect = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!qHost.trim()) return;
-    setQLoading(true);
-    try {
-      await quickConnectInTab(
-        {
-          id: "",
-          groupId: "",
-          name: qHost.trim(),
-          color: "#257BFF",
-          envTag: "",
-          protocol: qProto,
-          host: qHost.trim(),
-          port: Number(qPort) || (qProto === "sftp" ? 22 : 21),
-          username: qUser.trim(),
-          authType: "password",
-          privateKeyPath: "",
-          ftpsMode: qProto === "ftps" ? "explicit" : "none",
-          allowInsecureTls: false,
-          passiveMode: true,
-          charset: "utf-8",
-          defaultLocalDir: "",
-          defaultRemoteDir: "/",
-          maxConcurrency: settings.maxConcurrency,
-          hasPassword: false,
-          hasPassphrase: false,
-        },
-        { password: qPass }
-      );
-      setQuickConnectOpen(false);
-    } catch (err) {
-      addToast("error", formatErrorMessage(err, settings.language));
-    } finally {
-      setQLoading(false);
-    }
-  };
-
-  const handleSaveActiveQuickSite = () => {
-    if (!activeTab?.siteSnapshot) return;
-    openSiteModal({
-      ...activeTab.siteSnapshot,
-      id: "",
-      name: activeTab.siteSnapshot.name || activeTab.siteSnapshot.host,
-    });
-  };
 
   const themeIcon =
     settings.theme === "light" ? (
@@ -133,42 +74,26 @@ export const TopBar: React.FC = () => {
 
   return (
     <header
-      className="flex flex-col border-b select-none"
+      className="flex items-center justify-between px-3 h-10 border-b select-none shrink-0"
       style={{
-        backgroundColor: "var(--bg-sidebar)",
+        backgroundColor: "var(--bg-chrome)",
         borderColor: "var(--border-color)",
       }}
     >
-      <div className="flex items-center gap-2.5 px-3 h-12">
-        {/* Brand + Sidebar toggle */}
-        <div
-          className="flex items-center gap-2 pr-3 border-r"
-          style={{ borderColor: "var(--border-color)" }}
+      {/* Left: Sidebar Toggle + Connection Tabs + Settings Tab */}
+      <div className="flex items-center gap-1.5 flex-1 min-w-0">
+        <button
+          onClick={() => setSidebarOpen(!sidebarOpen)}
+          title={dict.topBar.toggleSidebar}
+          className="p-1.5 rounded-md hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer shrink-0"
+          style={{ color: "var(--text-secondary)" }}
         >
-          <button
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-            title={dict.topBar.toggleSidebar}
-            className="p-1.5 rounded-lg transition-colors cursor-pointer"
-            style={{
-              backgroundColor: sidebarOpen ? "var(--bg-selected)" : "transparent",
-              color: sidebarOpen ? "var(--primary)" : "var(--text-secondary)",
-            }}
-          >
-            <PanelLeft className="w-4 h-4" />
-          </button>
-          <div
-            className="flex items-center gap-2 font-semibold tracking-tight text-sm"
-            style={{ color: "var(--navy)" }}
-          >
-            <img src="/icon.png" alt="FtpGo" className="w-6 h-6 rounded-lg object-cover shadow-sm" />
-            <span>FtpGo</span>
-          </div>
-        </div>
+          <PanelLeft className="w-4 h-4" />
+        </button>
 
-        {/* Multi-connection Tabs */}
-        <div className="flex-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 py-1">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0">
           {tabs.map((tab) => {
-            const active = tab.id === activeTabId;
+            const active = activeNav === "workspace" && tab.id === activeTabId;
             const statusColor =
               tab.status === "connected"
                 ? "#16a34a"
@@ -176,7 +101,7 @@ export const TopBar: React.FC = () => {
                 ? "#d97706"
                 : tab.status === "error"
                 ? "#dc2626"
-                : "#94a3b8";
+                : "#9ca3af";
             return (
               <div
                 key={tab.id}
@@ -192,21 +117,20 @@ export const TopBar: React.FC = () => {
                   e.preventDefault();
                   setTabMenu({ tabId: tab.id, x: e.clientX, y: e.clientY });
                 }}
-                className="group relative flex items-center gap-2 px-3 h-8 rounded-lg text-xs cursor-pointer shrink-0 max-w-[205px] border transition-all"
+                className="group flex items-center gap-1.5 px-2.5 h-7 rounded-md text-xs cursor-pointer shrink-0 max-w-[185px] border transition-all"
                 style={{
                   backgroundColor: active ? "var(--bg-surface)" : "transparent",
-                  borderColor: active ? "var(--border-strong)" : "transparent",
+                  borderColor: active ? "var(--border-color)" : "transparent",
                   boxShadow: active ? "var(--shadow-card)" : "none",
                   color: active ? "var(--text-primary)" : "var(--text-secondary)",
                 }}
               >
                 <span
-                  className="w-2 h-2 rounded-full shrink-0"
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
                   style={{ backgroundColor: tab.envTag === "prod" ? "#dc2626" : statusColor }}
-                  title={tab.status}
                 />
                 {tab.envTag === "prod" && (
-                  <span className="px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wide bg-red-500/15 text-red-600 dark:text-red-400">
+                  <span className="px-1 rounded text-[9px] font-bold bg-red-500/15 text-red-600 dark:text-red-400">
                     PROD
                   </span>
                 )}
@@ -217,7 +141,7 @@ export const TopBar: React.FC = () => {
                     void closeTab(tab.id);
                   }}
                   title={dict.topBar.closeTab}
-                  className={`ml-0.5 p-0.5 rounded-md hover:bg-black/8 dark:hover:bg-white/10 transition-opacity cursor-pointer ${
+                  className={`ml-0.5 p-0.5 rounded hover:bg-black/8 dark:hover:bg-white/10 transition-opacity cursor-pointer ${
                     active ? "opacity-65 hover:opacity-100" : "opacity-0 group-hover:opacity-70 hover:opacity-100"
                   }`}
                 >
@@ -226,163 +150,106 @@ export const TopBar: React.FC = () => {
               </div>
             );
           })}
+
+          {activeNav === "settings" && (
+            <div
+              className="flex items-center gap-1.5 px-2.5 h-7 rounded-md text-xs border shrink-0"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-color)",
+                boxShadow: "var(--shadow-card)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <Settings className="w-3 h-3 opacity-70" />
+              <span className="font-medium">{dict.nav.settings}</span>
+              <button
+                onClick={() => setActiveNav("sites")}
+                className="ml-0.5 p-0.5 rounded hover:bg-black/8 dark:hover:bg-white/10 opacity-65 hover:opacity-100 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+
           <button
-            onClick={() => void newBlankTab()}
+            onClick={() => {
+              void newBlankTab();
+              setActiveNav("workspace");
+            }}
             title={dict.topBar.newTab}
-            className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer shrink-0"
+            className="p-1.5 rounded-md hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer shrink-0"
             style={{ color: "var(--text-secondary)" }}
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
         </div>
-
-        {/* Right Controls */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          {activeTab?.sessionId && !activeTab.siteId && (
-            <button
-              onClick={handleSaveActiveQuickSite}
-              className="ftpgo-btn-secondary flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-xs font-medium cursor-pointer"
-              style={{ color: "var(--primary)" }}
-            >
-              <BookmarkPlus className="w-3.5 h-3.5" />
-              <span>{dict.topBar.saveAsSite}</span>
-            </button>
-          )}
-
-          <button
-            onClick={() => setQuickConnectOpen(!quickConnectOpen)}
-            className={`flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-xs font-medium cursor-pointer ${
-              quickConnectOpen ? "ftpgo-btn-primary" : "ftpgo-btn-secondary"
-            }`}
-          >
-            <Zap className="w-3.5 h-3.5" />
-            <span>{dict.topBar.quickConnect}</span>
-          </button>
-
-          {/* Segmented Dual / Single Pane Switcher */}
-          <div
-            className="flex items-center p-0.5 rounded-lg border text-xs"
-            style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
-          >
-            <button
-              onClick={() => setViewMode("dual")}
-              title={dict.topBar.dualPane}
-              className="flex items-center gap-1 px-2 h-7 rounded-md font-medium transition-all cursor-pointer"
-              style={{
-                backgroundColor: viewMode === "dual" ? "var(--bg-surface)" : "transparent",
-                boxShadow: viewMode === "dual" ? "var(--shadow-card)" : "none",
-                color: viewMode === "dual" ? "var(--text-primary)" : "var(--text-secondary)",
-              }}
-            >
-              <Columns2 className="w-3.5 h-3.5" />
-              <span>{dict.topBar.dualPane}</span>
-            </button>
-            <button
-              onClick={() => setViewMode("single")}
-              title={dict.topBar.singlePane}
-              className="flex items-center gap-1 px-2 h-7 rounded-md font-medium transition-all cursor-pointer"
-              style={{
-                backgroundColor: viewMode === "single" ? "var(--bg-surface)" : "transparent",
-                boxShadow: viewMode === "single" ? "var(--shadow-card)" : "none",
-                color: viewMode === "single" ? "var(--text-primary)" : "var(--text-secondary)",
-              }}
-            >
-              <PanelRight className="w-3.5 h-3.5" />
-              <span>{dict.topBar.singlePane}</span>
-            </button>
-          </div>
-
-          <button
-            onClick={() => void cycleTheme()}
-            title={themeTitle}
-            className="ftpgo-btn-secondary w-8 h-8 flex items-center justify-center rounded-lg cursor-pointer"
-          >
-            {themeIcon}
-          </button>
-
-          <button
-            onClick={() => void toggleLanguage()}
-            title={dict.topBar.switchLang}
-            className="ftpgo-btn-secondary flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-xs font-medium cursor-pointer"
-          >
-            <Globe className="w-3.5 h-3.5" />
-            <span>{dict.topBar.switchLang}</span>
-          </button>
-
-          <button
-            onClick={() => setSettingsOpen(true)}
-            title={dict.common.settings}
-            className="ftpgo-btn-secondary w-8 h-8 flex items-center justify-center rounded-lg cursor-pointer"
-          >
-            <Settings className="w-3.5 h-3.5" />
-          </button>
-        </div>
       </div>
 
-      {/* Collapsible Quick Connect Bar */}
-      {quickConnectOpen && (
-        <form
-          onSubmit={handleQuickConnect}
-          className="flex flex-wrap items-center gap-2 px-3 py-2.5 border-t text-xs"
+      {/* Right Icon Utility Strip (Motty-style compact icon bar) */}
+      <div className="flex items-center gap-1 shrink-0">
+        <button
+          onClick={() => setActiveNav("transfers")}
+          title={dict.nav.transfers}
+          className="relative p-1.5 rounded-md hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
           style={{
-            backgroundColor: "var(--bg-surface)",
-            borderColor: "var(--border-color)",
+            backgroundColor: activeNav === "transfers" ? "var(--bg-surface)" : "transparent",
+            color: activeNav === "transfers" ? "var(--primary)" : "var(--text-secondary)",
           }}
         >
-          <div className="w-24">
-            <Select
-              size="sm"
-              value={qProto}
-              onChange={(val) => handleProtoChange(val as ProtocolType)}
-              options={[
-                { value: "sftp", label: "SFTP" },
-                { value: "ftp", label: "FTP" },
-                { value: "ftps", label: "FTPS" },
-              ]}
+          <ArrowUpDown className="w-3.5 h-3.5" />
+          {activeTaskCount > 0 && (
+            <span
+              className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full"
+              style={{ backgroundColor: "var(--upload)" }}
             />
-          </div>
-          <input
-            value={qHost}
-            onChange={(e) => setQHost(e.target.value)}
-            placeholder={dict.topBar.host}
-            className="ftpgo-input w-52 h-7 px-2.5 rounded-md outline-none"
-            required
-          />
-          <input
-            value={qPort}
-            onChange={(e) => setQPort(e.target.value)}
-            placeholder={dict.topBar.port}
-            className="ftpgo-input w-16 h-7 px-2.5 rounded-md outline-none text-center tabular-nums"
-          />
-          <input
-            value={qUser}
-            onChange={(e) => setQUser(e.target.value)}
-            placeholder={dict.topBar.username}
-            className="ftpgo-input w-28 h-7 px-2.5 rounded-md outline-none"
-          />
-          <input
-            type="password"
-            value={qPass}
-            onChange={(e) => setQPass(e.target.value)}
-            placeholder={dict.topBar.password}
-            className="ftpgo-input w-36 h-7 px-2.5 rounded-md outline-none"
-          />
-          <button
-            type="submit"
-            disabled={qLoading}
-            className="ftpgo-btn-primary h-7 px-3.5 rounded-md font-medium cursor-pointer disabled:opacity-60"
-          >
-            {qLoading ? dict.topBar.connecting : dict.topBar.connect}
-          </button>
-          <button
-            type="button"
-            onClick={() => setQuickConnectOpen(false)}
-            className="p-1 rounded-md opacity-65 hover:opacity-100 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </form>
-      )}
+          )}
+        </button>
+
+        <button
+          onClick={() => setViewMode(viewMode === "dual" ? "single" : "dual")}
+          title={viewMode === "dual" ? dict.topBar.dualPane : dict.topBar.singlePane}
+          className="p-1.5 rounded-md hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          {viewMode === "dual" ? (
+            <Columns2 className="w-3.5 h-3.5" />
+          ) : (
+            <PanelRight className="w-3.5 h-3.5" />
+          )}
+        </button>
+
+        <button
+          onClick={() => void cycleTheme()}
+          title={themeTitle}
+          className="p-1.5 rounded-md hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          {themeIcon}
+        </button>
+
+        <button
+          onClick={() => void toggleLanguage()}
+          title={dict.topBar.switchLang}
+          className="flex items-center gap-1 px-2 h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/5 transition-colors text-[11px] font-medium cursor-pointer"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          <Globe className="w-3.5 h-3.5" />
+          <span>{settings.language === "en-US" ? "中" : "EN"}</span>
+        </button>
+
+        <button
+          onClick={() => setActiveNav(activeNav === "settings" ? "sites" : "settings")}
+          title={dict.common.settings}
+          className="p-1.5 rounded-md hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+          style={{
+            backgroundColor: activeNav === "settings" ? "var(--bg-surface)" : "transparent",
+            color: activeNav === "settings" ? "var(--text-primary)" : "var(--text-secondary)",
+          }}
+        >
+          <Settings className="w-3.5 h-3.5" />
+        </button>
+      </div>
 
       {/* Tab Context Menu */}
       {tabMenu && (

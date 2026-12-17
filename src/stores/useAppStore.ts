@@ -36,11 +36,14 @@ export interface DeleteTarget {
   isProd?: boolean;
 }
 
+export type NavSection = "sites" | "workspace" | "transfers" | "logs" | "settings";
+
 interface AppState {
   settings: AppSettings;
   appInfo: AppInfo | null;
   groups: SiteGroup[];
   sites: SiteConfig[];
+  activeNav: NavSection;
   sidebarOpen: boolean;
   viewMode: "dual" | "single";
   drawerOpen: boolean;
@@ -62,6 +65,7 @@ interface AppState {
 
   initApp: () => Promise<void>;
   refreshSites: () => Promise<void>;
+  setActiveNav: (nav: NavSection) => void;
   updateSettings: (next: AppSettings) => Promise<void>;
   cycleTheme: () => Promise<void>;
   toggleLanguage: () => Promise<void>;
@@ -112,6 +116,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   appInfo: null,
   groups: [],
   sites: [],
+  activeNav: "sites",
   sidebarOpen: true,
   viewMode: "dual",
   drawerOpen: true,
@@ -177,6 +182,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ settings: saved });
   },
 
+  setActiveNav: (nav) => set({ activeNav: nav, settingsOpen: nav === "settings" }),
   setSidebarOpen: (v) => set({ sidebarOpen: v }),
   setViewMode: (v) => set({ viewMode: v }),
   setDrawerOpen: (v) => set({ drawerOpen: v }),
@@ -186,7 +192,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSiteSearch: (q) => set({ siteSearch: q }),
   openSiteModal: (site = null) => set({ siteModalOpen: true, editingSite: site }),
   closeSiteModal: () => set({ siteModalOpen: false, editingSite: null }),
-  setSettingsOpen: (v) => set({ settingsOpen: v }),
+  setSettingsOpen: (v) => set({ settingsOpen: v, activeNav: v ? "settings" : "sites" }),
   setPreviewTarget: (t) => set({ previewTarget: t }),
   setChmodTarget: (t) => set({ chmodTarget: t }),
   setDeleteTarget: (t) => set({ deleteTarget: t }),

@@ -1,54 +1,60 @@
 @import "tailwindcss";
 
 :root {
-  --bg-app: #f4f6fa;
-  --bg-sidebar: #f7f9fc;
+  --bg-chrome: #eceef1;
+  --bg-sidebar: #f3f4f6;
+  --bg-app: #f7f8fa;
   --bg-surface: #ffffff;
   --bg-elevated: #ffffff;
-  --bg-subtle: #eef2f7;
-  --bg-hover: #e6ecf5;
-  --bg-selected: rgba(37, 123, 255, 0.11);
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #94a3b8;
-  --border-color: rgba(15, 23, 42, 0.09);
-  --border-strong: rgba(15, 23, 42, 0.16);
+  --bg-subtle: #eff1f4;
+  --bg-hover: #e8ebf0;
+  --bg-selected: rgba(37, 123, 255, 0.1);
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-muted: #9ca3af;
+  --border-color: rgba(15, 23, 42, 0.08);
+  --border-strong: rgba(15, 23, 42, 0.15);
+  --btn-ink: #18181b;
+  --btn-ink-text: #ffffff;
   --primary: #257bff;
   --primary-hover: #1d64d8;
-  --navy: #2b3252;
+  --navy: #1f2937;
   --folder: #f5b700;
   --upload: #16a34a;
   --download: #0284c7;
   --danger: #dc2626;
   --warning: #d97706;
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 1px rgba(15, 23, 42, 0.03);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
   --shadow-popover: 0 12px 32px -6px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.06);
-  --shadow-modal: 0 24px 60px -12px rgba(15, 23, 42, 0.25), 0 8px 24px -6px rgba(15, 23, 42, 0.1);
+  --shadow-modal: 0 24px 60px -12px rgba(15, 23, 42, 0.24), 0 8px 24px -6px rgba(15, 23, 42, 0.08);
   color-scheme: light;
 }
 
 html.dark {
-  --bg-app: #0b101b;
-  --bg-sidebar: #0e1422;
-  --bg-surface: #131b2b;
-  --bg-elevated: #1a2438;
-  --bg-subtle: #182235;
-  --bg-hover: #212e45;
+  --bg-chrome: #0d0f13;
+  --bg-sidebar: #11141a;
+  --bg-app: #141820;
+  --bg-surface: #1a1f29;
+  --bg-elevated: #202633;
+  --bg-subtle: #222938;
+  --bg-hover: #293244;
   --bg-selected: rgba(77, 148, 255, 0.18);
-  --text-primary: #f1f5f9;
+  --text-primary: #f3f4f6;
   --text-secondary: #cbd5e1;
-  --text-muted: #64748b;
+  --text-muted: #6b7280;
   --border-color: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.15);
+  --btn-ink: #f4f4f5;
+  --btn-ink-text: #111317;
   --primary: #4d94ff;
   --primary-hover: #3b82f6;
-  --navy: #e2e8f0;
+  --navy: #f3f4f6;
   --folder: #ffd15c;
   --upload: #4ade80;
   --download: #38bdf8;
   --danger: #f87171;
   --warning: #fbbf24;
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-popover: 0 16px 36px -8px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --shadow-modal: 0 28px 64px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
   color-scheme: dark;
@@ -135,16 +141,30 @@ select,
   box-shadow: var(--shadow-popover);
 }
 
+.ftpgo-btn-ink {
+  background-color: var(--btn-ink);
+  color: var(--btn-ink-text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+
+.ftpgo-btn-ink:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.ftpgo-btn-ink:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
 .ftpgo-btn-primary {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 100%), var(--primary);
   color: #ffffff;
   box-shadow: 0 1px 2px rgba(37, 123, 255, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.22);
-  transition: transform 120ms ease, filter 120ms ease, box-shadow 120ms ease, opacity 120ms ease;
+  transition: transform 120ms ease, filter 120ms ease, opacity 120ms ease;
 }
 
 .ftpgo-btn-primary:hover:not(:disabled) {
   filter: brightness(1.06);
-  transform: translateY(-0.5px);
 }
 
 .ftpgo-btn-primary:active:not(:disabled) {
@@ -169,7 +189,7 @@ select,
 }
 
 .ftpgo-input {
-  background-color: var(--bg-app);
+  background-color: var(--bg-subtle);
   border: 1px solid var(--border-color);
   color: var(--text-primary);
   transition: border-color 130ms ease, box-shadow 130ms ease, background-color 130ms ease;
@@ -178,7 +198,7 @@ select,
 .ftpgo-input:focus {
   border-color: var(--primary);
   background-color: var(--bg-surface);
-  box-shadow: 0 0 0 3px rgba(37, 123, 255, 0.14);
+  box-shadow: 0 0 0 3px rgba(37, 123, 255, 0.12);
 }
 
 .ftpgo-kbd {
@@ -203,6 +223,7 @@ select,
   .ftpgo-menu-enter {
     animation: none;
   }
+  .ftpgo-btn-ink,
   .ftpgo-btn-primary,
   .ftpgo-btn-secondary,
   .ftpgo-input {

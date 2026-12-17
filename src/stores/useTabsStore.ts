@@ -177,7 +177,10 @@ export const useTabsStore = create<TabsState>((set, get) => ({
     }));
   },
 
-  setActiveTab: (tabId) => set({ activeTabId: tabId }),
+  setActiveTab: (tabId) => {
+    useAppStore.getState().setActiveNav("workspace");
+    set({ activeTabId: tabId });
+  },
 
   reorderTabs: (fromId, toId) => {
     if (fromId === toId) return;
@@ -213,6 +216,7 @@ export const useTabsStore = create<TabsState>((set, get) => ({
     const localInit = site.defaultLocalDir || (await resolveHomeDir());
     const remoteInit = site.defaultRemoteDir || "/";
 
+    useAppStore.getState().setActiveNav("workspace");
     set((s) => ({
       activeTabId: targetTabId,
       tabs: s.tabs.map((t) =>
@@ -267,6 +271,7 @@ export const useTabsStore = create<TabsState>((set, get) => ({
     const targetTabId =
       active && active.status === "idle" && !active.sessionId ? active.id : await get().newBlankTab();
 
+    useAppStore.getState().setActiveNav("workspace");
     set((s) => ({
       activeTabId: targetTabId,
       tabs: s.tabs.map((t) =>

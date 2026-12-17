@@ -21,9 +21,16 @@ import { useTabsStore } from "../stores/useTabsStore";
 import { useTransferStore } from "../stores/useTransferStore";
 import { Select } from "./Select";
 
-export const BottomDrawer: React.FC = () => {
+interface BottomDrawerProps {
+  fullPage?: boolean;
+  forcedTab?: "queue" | "logs";
+}
+
+export const BottomDrawer: React.FC<BottomDrawerProps> = ({ fullPage = false, forcedTab }) => {
   const dict = useI18n();
   const { drawerOpen, drawerTab, setDrawerOpen, setDrawerTab, addToast } = useAppStore();
+  const activeTab = forcedTab ?? drawerTab;
+  const isOpen = fullPage || drawerOpen;
   const { tabs } = useTabsStore();
   const { tasks, logs, logSessionFilter, setLogSessionFilter, clearLogs } = useTransferStore();
   const [logLevelFilter, setLogLevelFilter] = useState<string>("all");
@@ -96,7 +103,7 @@ export const BottomDrawer: React.FC = () => {
 
   return (
     <section
-      className="border-t flex flex-col shrink-0"
+      className={`${fullPage ? "flex-1 h-full" : "border-t shrink-0"} flex flex-col`}
       style={{
         backgroundColor: "var(--bg-surface)",
         borderColor: "var(--border-color)",
@@ -104,35 +111,48 @@ export const BottomDrawer: React.FC = () => {
     >
       {/* Header Bar */}
       <div
-        className="flex items-center justify-between px-3 h-9 border-b text-xs"
-        style={{ backgroundColor: "var(--bg-sidebar)", borderColor: "var(--border-color)" }}
+        className={`flex items-center justify-between px-4 ${fullPage ? "h-12" : "h-9"} border-b text-xs`}
+        style={{ backgroundColor: fullPage ? "var(--bg-surface)" : "var(--bg-sidebar)", borderColor: "var(--border-color)" }}
       >
         <div className="flex items-center gap-1.5">
-          <button
-            onClick={() => setDrawerTab("queue")}
-            className="px-2.5 h-6 rounded-md font-medium transition-colors cursor-pointer"
-            style={{
-              backgroundColor: drawerOpen && drawerTab === "queue" ? "var(--bg-surface)" : "transparent",
-              boxShadow: drawerOpen && drawerTab === "queue" ? "var(--shadow-card)" : "none",
-              color: drawerOpen && drawerTab === "queue" ? "var(--primary)" : "var(--text-secondary)",
-            }}
-          >
-            {dict.drawer.queueTab} ({tasks.length})
-          </button>
-          <button
-            onClick={() => setDrawerTab("logs")}
-            className="flex items-center gap-1.5 px-2.5 h-6 rounded-md font-medium transition-colors cursor-pointer"
-            style={{
-              backgroundColor: drawerOpen && drawerTab === "logs" ? "var(--bg-surface)" : "transparent",
-              boxShadow: drawerOpen && drawerTab === "logs" ? "var(--shadow-card)" : "none",
-              color: drawerOpen && drawerTab === "logs" ? "var(--primary)" : "var(--text-secondary)",
-            }}
-          >
-            <Terminal className="w-3 h-3" />
-            <span>
-              {dict.drawer.logsTab} ({logs.length})
-            </span>
-          </button>
+          {!forcedTab ? (
+            <>
+              <button
+                onClick={() => setDrawerTab("queue")}
+                className="px-2.5 h-6 rounded-md font-medium transition-colors cursor-pointer"
+                style={{
+                  backgroundColor: isOpen && activeTab === "queue" ? "var(--bg-surface)" : "transparent",
+                  boxShadow: isOpen && activeTab === "queue" ? "var(--shadow-card)" : "none",
+                  color: isOpen && activeTab === "queue" ? "var(--primary)" : "var(--text-secondary)",
+                }}
+              >
+                {dict.drawer.queueTab} ({tasks.length})
+              </button>
+              <button
+                onClick={() => setDrawerTab("logs")}
+                className="flex items-center gap-1.5 px-2.5 h-6 rounded-md font-medium transition-colors cursor-pointer"
+                style={{
+                  backgroundColor: isOpen && activeTab === "logs" ? "var(--bg-surface)" : "transparent",
+                  boxShadow: isOpen && activeTab === "logs" ? "var(--shadow-card)" : "none",
+                  color: isOpen && activeTab === "logs" ? "var(--primary)" : "var(--text-secondary)",
+                }}
+              >
+                <Terminal className="w-3 h-3" />
+                <span>
+                  {dict.drawer.logsTab} ({logs.length})
+                </span>
+              </button>
+            </>
+          ) : (
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              {activeTab === "logs" && <Terminal className="w-4 h-4 opacity-75" />}
+              <span>
+                {activeTab === "queue"
+                  ? `${dict.drawer.queueTab} (${tasks.length})`
+                  : `${dict.drawer.logsTab} (${logs.length})`}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-3">
@@ -151,19 +171,21 @@ export const BottomDrawer: React.FC = () => {
                 .replace("{eta}", formatETA(stats.eta))}
             </span>
           </div>
-          <button
-            onClick={() => setDrawerOpen(!drawerOpen)}
-            className="p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-          >
-            {drawerOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
-          </button>
+          {!fullPage && (
+            <button
+              onClick={() => setDrawerOpen(!drawerOpen)}
+              className="p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+            >
+              {drawerOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+            </button>
+          )}
         </div>
       </div>
 
       {/* Body */}
-      {drawerOpen && (
-        <div className="h-44 flex flex-col overflow-hidden">
-          {drawerTab === "queue" ? (
+      {isOpen && (
+        <div className={`${fullPage ? "flex-1" : "h-44"} flex flex-col overflow-hidden`}>
+          {activeTab === "queue" ? (
             <>
               <div
                 className="flex items-center justify-end gap-1.5 px-3 py-1.5 border-b text-xs"

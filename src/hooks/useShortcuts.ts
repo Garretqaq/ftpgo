@@ -39,6 +39,7 @@ export function useShortcuts() {
       if (mod && key === "t") {
         e.preventDefault();
         void tabs.newBlankTab();
+        app.setActiveNav("workspace");
         return;
       }
       if (mod && key === "w") {

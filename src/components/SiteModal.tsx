@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { CheckCircle2, FolderOpen, X } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronRight, Eye, EyeOff, FolderOpen, X } from "lucide-react";
 import {
   AppService,
   AuthType,
@@ -12,8 +12,10 @@ import {
 import { formatErrorMessage, useI18n } from "../i18n";
 import { useAppStore } from "../stores/useAppStore";
 import { Select } from "./Select";
+import { SegmentedControl } from "./SegmentedControl";
+import { Switch } from "./Switch";
 
-const COLOR_SWATCHES = ["#257BFF", "#DC2626", "#D97706", "#16A34A", "#0EA5E9", "#64748B"];
+const COLOR_SWATCHES = ["#16A34A", "#F5B700", "#D97706", "#DC2626", "#257BFF", "#64748B"];
 
 export const SiteModal: React.FC = () => {
   const dict = useI18n();
@@ -37,6 +39,7 @@ export const SiteModal: React.FC = () => {
   const [username, setUsername] = useState("");
   const [authType, setAuthType] = useState<AuthType>("password");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [privateKeyPath, setPrivateKeyPath] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const [ftpsMode, setFtpsMode] = useState<FTPSMode>("explicit");
@@ -46,6 +49,7 @@ export const SiteModal: React.FC = () => {
   const [defaultLocalDir, setDefaultLocalDir] = useState("");
   const [defaultRemoteDir, setDefaultRemoteDir] = useState("/");
   const [maxConcurrency, setMaxConcurrency] = useState(3);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const [testing, setTesting] = useState(false);
   const [testOk, setTestOk] = useState(false);
@@ -58,12 +62,13 @@ export const SiteModal: React.FC = () => {
     setTestOk(false);
     setPassword("");
     setPassphrase("");
+    setShowPassword(false);
 
     if (editingSite) {
       setName(editingSite.name);
       setGroupId(editingSite.groupId || "");
       setEnvTag(editingSite.envTag || "");
-      setColor(editingSite.color || "#257BFF");
+      setColor(editingSite.color || "");
       setProtocol(editingSite.protocol || "sftp");
       setHost(editingSite.host || "");
       setPort(String(editingSite.port || (editingSite.protocol === "sftp" ? 22 : 21)));
@@ -77,6 +82,13 @@ export const SiteModal: React.FC = () => {
       setDefaultLocalDir(editingSite.defaultLocalDir || "");
       setDefaultRemoteDir(editingSite.defaultRemoteDir || "/");
       setMaxConcurrency(editingSite.maxConcurrency || settings.maxConcurrency);
+      setAdvancedOpen(
+        Boolean(
+          editingSite.defaultLocalDir ||
+            (editingSite.defaultRemoteDir && editingSite.defaultRemoteDir !== "/") ||
+            editingSite.allowInsecureTls
+        )
+      );
     } else {
       setName("");
       setGroupId("");
@@ -95,6 +107,7 @@ export const SiteModal: React.FC = () => {
       setDefaultLocalDir("");
       setDefaultRemoteDir("/");
       setMaxConcurrency(settings.maxConcurrency);
+      setAdvancedOpen(false);
     }
   }, [siteModalOpen, editingSite, settings.maxConcurrency]);
 
@@ -126,7 +139,7 @@ export const SiteModal: React.FC = () => {
     id: editingSite?.id || "",
     groupId,
     name: name.trim() || host.trim(),
-    color,
+    color: color || "#257BFF",
     envTag,
     protocol,
     host: host.trim(),
@@ -182,7 +195,7 @@ export const SiteModal: React.FC = () => {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-6">
       <form
         onSubmit={handleSave}
-        className="ftpgo-modal-enter w-full max-w-3xl rounded-2xl border flex flex-col max-h-[90vh]"
+        className="ftpgo-modal-enter w-full max-w-2xl rounded-2xl border flex flex-col max-h-[90vh]"
         style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-color)" }}
       >
         {/* Header */}
@@ -203,324 +216,336 @@ export const SiteModal: React.FC = () => {
         </div>
 
         {/* Body */}
-        <div className="p-6 overflow-y-auto space-y-5 text-sm">
-          {/* Basic Info */}
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <label className="space-y-1.5 block">
-                <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
-                  {dict.siteModal.name}
-                </span>
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="My Server"
-                  className={inputCls}
-                />
-              </label>
-              <label className="space-y-1.5 block">
-                <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
-                  {dict.siteModal.group}
-                </span>
-                <Select
-                  value={groupId}
-                  onChange={setGroupId}
-                  options={[
-                    { value: "", label: dict.sidebar.ungrouped },
-                    ...groups.map((g) => ({ value: g.id, label: g.name })),
-                  ]}
-                />
-              </label>
-            </div>
+        <div className="p-6 overflow-y-auto space-y-4 text-sm">
+          {/* Top Protocol Segmented Tabs (Motty style) */}
+          <SegmentedControl
+            fullWidth
+            value={protocol}
+            onChange={(val) => handleProtocolChange(val as ProtocolType)}
+            options={[
+              { value: "sftp", label: "SFTP (SSH)" },
+              { value: "ftp", label: "FTP" },
+              { value: "ftps", label: "FTPS (TLS)" },
+            ]}
+          />
 
-            <div className="grid grid-cols-2 gap-4 items-end">
-              <label className="space-y-1.5 block">
-                <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
-                  {dict.siteModal.envTag}
-                </span>
-                <Select
-                  value={envTag}
-                  onChange={(val) => {
-                    setEnvTag(val);
-                    if (val === "prod") setColor("#DC2626");
-                    else if (val === "staging") setColor("#D97706");
-                    else if (val === "test") setColor("#16A34A");
+          {/* Row 1: Name + Color Dots */}
+          <div className="grid grid-cols-12 gap-4 items-end">
+            <label className="col-span-6 space-y-1.5 block">
+              <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                {dict.siteModal.name}
+              </span>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={host || "My Server"}
+                className={inputCls}
+              />
+            </label>
+            <div className="col-span-6 space-y-1.5">
+              <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                {dict.siteModal.color}
+              </span>
+              <div className="flex items-center gap-2.5 h-[38px]">
+                <button
+                  type="button"
+                  onClick={() => setColor("")}
+                  title={dict.siteModal.noColor}
+                  className="w-6 h-6 rounded-full border flex items-center justify-center text-[10px] cursor-pointer"
+                  style={{
+                    borderColor: color === "" ? "var(--text-primary)" : "var(--border-strong)",
+                    color: "var(--text-muted)",
                   }}
-                  options={[
-                    { value: "", label: dict.siteModal.envNone },
-                    { value: "prod", label: dict.siteModal.envProd },
-                    { value: "staging", label: dict.siteModal.envStaging },
-                    { value: "test", label: dict.siteModal.envTest },
-                  ]}
-                />
-              </label>
-              <div className="space-y-1.5">
-                <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
-                  {dict.siteModal.color}
-                </span>
-                <div className="flex items-center gap-3 py-2">
-                  {COLOR_SWATCHES.map((sw) => (
-                    <button
-                      key={sw}
-                      type="button"
-                      onClick={() => setColor(sw)}
-                      className="w-6 h-6 rounded-full cursor-pointer transition-transform hover:scale-110"
-                      style={{
-                        backgroundColor: sw,
-                        outline: color === sw ? "2px solid var(--text-primary)" : "none",
-                        outlineOffset: "2px",
-                      }}
-                    />
-                  ))}
-                </div>
+                >
+                  /
+                </button>
+                {COLOR_SWATCHES.map((sw) => (
+                  <button
+                    key={sw}
+                    type="button"
+                    onClick={() => setColor(sw)}
+                    className="w-6 h-6 rounded-full cursor-pointer transition-transform hover:scale-110"
+                    style={{
+                      backgroundColor: sw,
+                      outline: color === sw ? "2px solid var(--text-primary)" : "none",
+                      outlineOffset: "2px",
+                    }}
+                  />
+                ))}
               </div>
             </div>
           </div>
 
-          <div className="border-t" style={{ borderColor: "var(--border-color)" }} />
+          {/* Row 2: Host + Port */}
+          <div className="grid grid-cols-12 gap-4">
+            <label className="col-span-9 space-y-1.5 block">
+              <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                {dict.siteModal.host}
+              </span>
+              <input
+                required
+                value={host}
+                onChange={(e) => setHost(e.target.value)}
+                placeholder="192.168.1.10 / example.com"
+                className={inputCls}
+              />
+            </label>
+            <label className="col-span-3 space-y-1.5 block">
+              <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                {dict.siteModal.port}
+              </span>
+              <input
+                value={port}
+                onChange={(e) => setPort(e.target.value)}
+                className={`${inputCls} tabular-nums`}
+              />
+            </label>
+          </div>
 
-          {/* Connection & Auth */}
-          <div className="space-y-4">
-            <div className="grid grid-cols-12 gap-4">
-              <label className="col-span-3 space-y-1.5 block">
-                <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
-                  {dict.siteModal.protocol}
-                </span>
+          {/* Row 3: User + Auth/Charset + Password */}
+          <div className="grid grid-cols-12 gap-4">
+            <label className="col-span-4 space-y-1.5 block">
+              <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                {dict.siteModal.username}
+              </span>
+              <input
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                className={inputCls}
+              />
+            </label>
+            <div className="col-span-4 space-y-1.5">
+              <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                {protocol === "sftp" ? dict.siteModal.authType : dict.siteModal.charset}
+              </span>
+              {protocol === "sftp" ? (
                 <Select
-                  value={protocol}
-                  onChange={(val) => handleProtocolChange(val as ProtocolType)}
+                  value={authType}
+                  onChange={(val) => setAuthType(val as AuthType)}
                   options={[
-                    { value: "sftp", label: "SFTP (SSH)" },
-                    { value: "ftp", label: "FTP" },
-                    { value: "ftps", label: "FTPS (TLS)" },
+                    { value: "password", label: dict.siteModal.authPassword },
+                    { value: "private_key", label: dict.siteModal.authPrivateKey },
+                    { value: "ssh_agent", label: dict.siteModal.authAgent },
                   ]}
                 />
-              </label>
-              <label className="col-span-7 space-y-1.5 block">
-                <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
-                  {dict.siteModal.host}
-                </span>
-                <input
-                  required
-                  value={host}
-                  onChange={(e) => setHost(e.target.value)}
-                  placeholder="192.168.1.10 / example.com"
-                  className={inputCls}
-                />
-              </label>
-              <label className="col-span-2 space-y-1.5 block">
-                <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
-                  {dict.siteModal.port}
-                </span>
-                <input
-                  value={port}
-                  onChange={(e) => setPort(e.target.value)}
-                  className={inputCls}
-                />
-              </label>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <label className="space-y-1.5 block">
-                <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
-                  {dict.siteModal.username}
-                </span>
-                <input
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  className={inputCls}
-                />
-              </label>
-              {protocol === "sftp" ? (
-                <label className="space-y-1.5 block">
-                  <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
-                    {dict.siteModal.authType}
-                  </span>
-                  <Select
-                    value={authType}
-                    onChange={(val) => setAuthType(val as AuthType)}
-                    options={[
-                      { value: "password", label: dict.siteModal.authPassword },
-                      { value: "private_key", label: dict.siteModal.authPrivateKey },
-                      { value: "ssh_agent", label: dict.siteModal.authAgent },
-                    ]}
-                  />
-                </label>
               ) : (
-                <label className="space-y-1.5 block">
-                  <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
-                    {dict.siteModal.charset}
-                  </span>
-                  <Select
-                    value={charset}
-                    onChange={(val) => setCharset(val as Charset)}
-                    options={[
-                      { value: "utf-8", label: "UTF-8" },
-                      { value: "gbk", label: "GBK / GB18030" },
-                    ]}
-                  />
-                </label>
+                <Select
+                  value={charset}
+                  onChange={(val) => setCharset(val as Charset)}
+                  options={[
+                    { value: "utf-8", label: "UTF-8" },
+                    { value: "gbk", label: "GBK / GB18030" },
+                  ]}
+                />
               )}
             </div>
-
-            {authType === "password" && (
-              <label className="block space-y-1.5">
-                <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
-                  {dict.siteModal.password}
-                </span>
+            <div className="col-span-4 space-y-1.5">
+              <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                {authType === "private_key" && protocol === "sftp"
+                  ? dict.siteModal.passphrase
+                  : dict.siteModal.password}
+              </span>
+              <div className="relative">
                 <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={editingSite?.hasPassword ? dict.siteModal.passwordPlaceholderSaved : ""}
-                  className={inputCls}
+                  type={showPassword ? "text" : "password"}
+                  disabled={protocol === "sftp" && authType === "ssh_agent"}
+                  value={authType === "private_key" && protocol === "sftp" ? passphrase : password}
+                  onChange={(e) => {
+                    if (authType === "private_key" && protocol === "sftp") {
+                      setPassphrase(e.target.value);
+                    } else {
+                      setPassword(e.target.value);
+                    }
+                  }}
+                  placeholder={
+                    (authType === "private_key" && editingSite?.hasPassphrase) ||
+                    (authType === "password" && editingSite?.hasPassword)
+                      ? dict.siteModal.passwordPlaceholderSaved
+                      : ""
+                  }
+                  className={`${inputCls} pr-9 disabled:opacity-50`}
                 />
-              </label>
-            )}
-
-            {protocol === "sftp" && authType === "private_key" && (
-              <div className="space-y-4">
-                <div className="space-y-1.5">
-                  <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
-                    {dict.siteModal.privateKeyPath}
-                  </span>
-                  <div className="flex gap-2">
-                    <input
-                      value={privateKeyPath}
-                      onChange={(e) => setPrivateKeyPath(e.target.value)}
-                      placeholder="~/.ssh/id_ed25519"
-                      className={inputCls}
-                    />
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const files = await AppService.pickFiles({
-                          title: dict.siteModal.privateKeyPath,
-                          multiple: false,
-                          directories: false,
-                          extensions: [],
-                          filterName: "SSH Key",
-                        });
-                        if (files?.[0]) setPrivateKeyPath(files[0]);
-                      }}
-                      className="ftpgo-btn-secondary h-[38px] px-3.5 rounded-lg text-sm shrink-0 cursor-pointer"
-                    >
-                      {dict.common.browse}
-                    </button>
-                  </div>
-                </div>
-                <label className="block space-y-1.5">
-                  <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
-                    {dict.siteModal.passphrase}
-                  </span>
-                  <input
-                    type="password"
-                    value={passphrase}
-                    onChange={(e) => setPassphrase(e.target.value)}
-                    placeholder={editingSite?.hasPassphrase ? dict.siteModal.passwordPlaceholderSaved : ""}
-                    className={inputCls}
-                  />
-                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 opacity-55 hover:opacity-100 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
-            )}
-
-            {(protocol === "ftp" || protocol === "ftps") && (
-              <div
-                className="p-4 rounded-xl border space-y-3"
-                style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
-              >
-                {protocol === "ftps" && (
-                  <div className="flex items-center justify-between gap-4">
-                    <span className="font-medium text-xs shrink-0">{dict.siteModal.ftpsMode}</span>
-                    <div className="w-56">
-                      <Select
-                        value={ftpsMode}
-                        onChange={(val) => {
-                          const m = val as FTPSMode;
-                          setFtpsMode(m);
-                          setPort(m === "implicit" ? "990" : "21");
-                        }}
-                        options={[
-                          { value: "explicit", label: dict.siteModal.ftpsExplicit },
-                          { value: "implicit", label: dict.siteModal.ftpsImplicit },
-                        ]}
-                      />
-                    </div>
-                  </div>
-                )}
-                <label className="flex items-center gap-2.5 cursor-pointer text-sm">
-                  <input
-                    type="checkbox"
-                    checked={passiveMode}
-                    onChange={(e) => setPassiveMode(e.target.checked)}
-                    className="w-4 h-4"
-                  />
-                  <span>{dict.siteModal.passiveMode}</span>
-                </label>
-                {protocol === "ftps" && (
-                  <label className="flex items-center gap-2.5 cursor-pointer text-sm">
-                    <input
-                      type="checkbox"
-                      checked={allowInsecureTls}
-                      onChange={(e) => setAllowInsecureTls(e.target.checked)}
-                      className="w-4 h-4"
-                    />
-                    <span>{dict.siteModal.allowInsecureTls}</span>
-                  </label>
-                )}
-              </div>
-            )}
+            </div>
           </div>
 
-          <div className="border-t" style={{ borderColor: "var(--border-color)" }} />
-
-          {/* Default Dirs & Concurrency */}
-          <div className="grid grid-cols-12 gap-4 items-end">
-            <div className="col-span-5 space-y-1.5">
-              <span className="font-medium text-xs block whitespace-nowrap" style={{ color: "var(--text-secondary)" }}>
-                {dict.siteModal.defaultLocalDir}
+          {protocol === "sftp" && authType === "private_key" && (
+            <div className="space-y-1.5">
+              <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                {dict.siteModal.privateKeyPath}
               </span>
-              <div className="flex gap-1.5">
+              <div className="flex gap-2">
                 <input
-                  value={defaultLocalDir}
-                  onChange={(e) => setDefaultLocalDir(e.target.value)}
+                  value={privateKeyPath}
+                  onChange={(e) => setPrivateKeyPath(e.target.value)}
+                  placeholder="~/.ssh/id_ed25519"
                   className={inputCls}
                 />
                 <button
                   type="button"
                   onClick={async () => {
-                    const p = await AppService.pickDirectory(dict.siteModal.defaultLocalDir);
-                    if (p) setDefaultLocalDir(p);
+                    const files = await AppService.pickFiles({
+                      title: dict.siteModal.privateKeyPath,
+                      multiple: false,
+                      directories: false,
+                      extensions: [],
+                      filterName: "SSH Key",
+                    });
+                    if (files?.[0]) setPrivateKeyPath(files[0]);
                   }}
-                  className="ftpgo-btn-secondary h-[38px] px-2.5 rounded-lg cursor-pointer shrink-0 flex items-center justify-center"
+                  className="ftpgo-btn-secondary h-[38px] px-3.5 rounded-lg text-sm shrink-0 cursor-pointer"
                 >
-                  <FolderOpen className="w-4 h-4" />
+                  {dict.common.browse}
                 </button>
               </div>
             </div>
-            <label className="col-span-4 space-y-1.5 block">
-              <span className="font-medium text-xs block whitespace-nowrap" style={{ color: "var(--text-secondary)" }}>
-                {dict.siteModal.defaultRemoteDir}
+          )}
+
+          {/* Row 4: Group + Env Tag */}
+          <div className="grid grid-cols-2 gap-4">
+            <label className="space-y-1.5 block">
+              <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                {dict.siteModal.group}
               </span>
-              <input
-                value={defaultRemoteDir}
-                onChange={(e) => setDefaultRemoteDir(e.target.value)}
-                className={inputCls}
+              <Select
+                value={groupId}
+                onChange={setGroupId}
+                options={[
+                  { value: "", label: dict.sidebar.ungrouped },
+                  ...groups.map((g) => ({ value: g.id, label: g.name })),
+                ]}
               />
             </label>
-            <label className="col-span-3 space-y-1.5 block">
-              <span className="font-medium text-xs block whitespace-nowrap" style={{ color: "var(--text-secondary)" }}>
-                {dict.siteModal.maxConcurrency}
+            <label className="space-y-1.5 block">
+              <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                {dict.siteModal.envTag}
               </span>
-              <input
-                type="number"
-                min={1}
-                max={8}
-                value={maxConcurrency}
-                onChange={(e) => setMaxConcurrency(Number(e.target.value))}
-                className={inputCls}
+              <Select
+                value={envTag}
+                onChange={(val) => {
+                  setEnvTag(val);
+                  if (val === "prod") setColor("#DC2626");
+                  else if (val === "staging") setColor("#D97706");
+                  else if (val === "test") setColor("#16A34A");
+                }}
+                options={[
+                  { value: "", label: dict.siteModal.envNone },
+                  { value: "prod", label: dict.siteModal.envProd },
+                  { value: "staging", label: dict.siteModal.envStaging },
+                  { value: "test", label: dict.siteModal.envTest },
+                ]}
               />
             </label>
+          </div>
+
+          {/* FTP / FTPS quick protocol settings */}
+          {(protocol === "ftp" || protocol === "ftps") && (
+            <div
+              className="p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3"
+              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-color)" }}
+            >
+              <div className="flex items-center gap-3">
+                <span className="text-sm">{dict.siteModal.passiveMode}</span>
+                <Switch checked={passiveMode} onChange={setPassiveMode} />
+              </div>
+              {protocol === "ftps" && (
+                <SegmentedControl
+                  size="sm"
+                  value={ftpsMode}
+                  onChange={(val) => {
+                    const m = val as FTPSMode;
+                    setFtpsMode(m);
+                    setPort(m === "implicit" ? "990" : "21");
+                  }}
+                  options={[
+                    { value: "explicit", label: dict.siteModal.ftpsExplicit },
+                    { value: "implicit", label: dict.siteModal.ftpsImplicit },
+                  ]}
+                />
+              )}
+            </div>
+          )}
+
+          {/* Collapsible Advanced Options (Motty style) */}
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setAdvancedOpen((v) => !v)}
+              className="flex items-center gap-1.5 text-xs font-medium cursor-pointer hover:opacity-80"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {advancedOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+              <span>{dict.siteModal.advancedOptions}</span>
+            </button>
+
+            {advancedOpen && (
+              <div
+                className="mt-3 p-4 rounded-xl border space-y-4"
+                style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-color)" }}
+              >
+                <div className="grid grid-cols-12 gap-4 items-end">
+                  <div className="col-span-5 space-y-1.5">
+                    <span className="font-medium text-xs block whitespace-nowrap" style={{ color: "var(--text-secondary)" }}>
+                      {dict.siteModal.defaultLocalDir}
+                    </span>
+                    <div className="flex gap-1.5">
+                      <input
+                        value={defaultLocalDir}
+                        onChange={(e) => setDefaultLocalDir(e.target.value)}
+                        className={inputCls}
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const p = await AppService.pickDirectory(dict.siteModal.defaultLocalDir);
+                          if (p) setDefaultLocalDir(p);
+                        }}
+                        className="ftpgo-btn-secondary h-[38px] px-2.5 rounded-lg cursor-pointer shrink-0 flex items-center justify-center"
+                      >
+                        <FolderOpen className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <label className="col-span-4 space-y-1.5 block">
+                    <span className="font-medium text-xs block whitespace-nowrap" style={{ color: "var(--text-secondary)" }}>
+                      {dict.siteModal.defaultRemoteDir}
+                    </span>
+                    <input
+                      value={defaultRemoteDir}
+                      onChange={(e) => setDefaultRemoteDir(e.target.value)}
+                      className={inputCls}
+                    />
+                  </label>
+                  <label className="col-span-3 space-y-1.5 block">
+                    <span className="font-medium text-xs block whitespace-nowrap" style={{ color: "var(--text-secondary)" }}>
+                      {dict.siteModal.maxConcurrency}
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={8}
+                      value={maxConcurrency}
+                      onChange={(e) => setMaxConcurrency(Number(e.target.value))}
+                      className={inputCls}
+                    />
+                  </label>
+                </div>
+
+                {protocol === "ftps" && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs">{dict.siteModal.allowInsecureTls}</span>
+                    <Switch checked={allowInsecureTls} onChange={setAllowInsecureTls} />
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {errorMsg && (
@@ -560,7 +585,7 @@ export const SiteModal: React.FC = () => {
             <button
               type="submit"
               disabled={saving || !host.trim()}
-              className="ftpgo-btn-primary px-5 py-2 rounded-lg font-medium cursor-pointer disabled:opacity-50"
+              className="ftpgo-btn-ink px-5 py-2 rounded-lg font-medium cursor-pointer disabled:opacity-50"
             >
               {dict.common.save}
             </button>
