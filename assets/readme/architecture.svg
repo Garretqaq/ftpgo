@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="440" viewBox="0 0 1200 440"
+     role="img" aria-labelledby="title desc">
+  <title id="title">FtpGo Architecture — Separated Browse and Transfer Lanes</title>
+  <desc id="desc">Architecture diagram showing React WebView UI connected via MyGo zero-CGO typed bindings to separated Browse and Transfer connection pools, backed by DirCache and atomic local JSON files.</desc>
+
+  <!-- Canvas -->
+  <rect width="1200" height="440" rx="24" fill="#0d0f13"/>
+  <rect x="1" y="1" width="1198" height="438" rx="23" fill="none" stroke="#222938" stroke-width="2"/>
+
+  <!-- Section Title -->
+  <text x="48" y="60" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="30" font-weight="700" fill="#f3f4f6">How FtpGo Separates Browsing &amp; Transfers</text>
+  <text x="48" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" fill="#94a3b8">Heavy uploads and downloads run in per-site pools so directory browsing stays instant.</text>
+
+  <!-- Column 1: Frontend -->
+  <g transform="translate(48 120)">
+    <rect x="0" y="0" width="272" height="218" rx="14" fill="#141820" stroke="#2a3242" stroke-width="1.5"/>
+    <text x="20" y="34" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="19" font-weight="700" fill="#f3f4f6">Frontend · WebView</text>
+
+    <rect x="16" y="50" width="240" height="34" rx="8" fill="#1a1f29" stroke="#2a3242" stroke-width="1"/>
+    <text x="30" y="73" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="500" fill="#cbd5e1">Dual / Single Pane</text>
+
+    <rect x="16" y="90" width="240" height="34" rx="8" fill="#1a1f29" stroke="#2a3242" stroke-width="1"/>
+    <text x="30" y="113" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="500" fill="#cbd5e1">Virtual List (100k+)</text>
+
+    <rect x="16" y="130" width="240" height="34" rx="8" fill="#1a1f29" stroke="#2a3242" stroke-width="1"/>
+    <text x="30" y="153" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="500" fill="#cbd5e1">CodeMirror 6 Editor</text>
+
+    <rect x="16" y="170" width="240" height="34" rx="8" fill="#1a1f29" stroke="#2a3242" stroke-width="1"/>
+    <text x="30" y="193" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="500" fill="#cbd5e1">Queue &amp; Command Log</text>
+  </g>
+
+  <!-- Arrow Col 1 <-> Col 2 -->
+  <path d="M328 229 L352 229 M346 223 L352 229 L346 235 M334 223 L328 229 L334 235" fill="none" stroke="#4d94ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Column 2: MyGo Bridge -->
+  <g transform="translate(360 120)">
+    <rect x="0" y="0" width="276" height="218" rx="14" fill="#141820" stroke="#2a3242" stroke-width="1.5"/>
+    <text x="20" y="34" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="19" font-weight="700" fill="#4d94ff">MyGo Zero-CGO Bridge</text>
+
+    <rect x="16" y="52" width="244" height="72" rx="10" fill="#1a1f29" stroke="#2a3242" stroke-width="1"/>
+    <text x="30" y="80" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="600" fill="#f3f4f6">Typed Go Services</text>
+    <text x="30" y="106" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16" fill="#94a3b8">Site · Session · Transfer</text>
+
+    <rect x="16" y="134" width="244" height="70" rx="10" fill="#1a1f29" stroke="#2a3242" stroke-width="1"/>
+    <text x="30" y="161" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="600" fill="#f3f4f6">Live Event Stream</text>
+    <text x="30" y="187" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16" fill="#94a3b8">Progress · Conflict · Log</text>
+  </g>
+
+  <!-- Branch Arrows Col 2 -> Col 3 -->
+  <path d="M642 172 L670 172 M664 166 L670 172 L664 178" fill="none" stroke="#4d94ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M642 288 L670 288 M664 282 L670 288 L664 294" fill="none" stroke="#4ade80" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Column 3: Browse Lane -->
+  <g transform="translate(676 120)">
+    <rect x="0" y="0" width="476" height="101" rx="14" fill="#141820" stroke="#2d4a7a" stroke-width="1.5"/>
+    <text x="20" y="30" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="700" fill="#4d94ff">Browse Lane · Session Manager</text>
+
+    <rect x="16" y="44" width="206" height="44" rx="9" fill="#1a1f29" stroke="#2a3242" stroke-width="1"/>
+    <text x="119" y="72" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16" font-weight="600" fill="#cbd5e1">DirCache (90s · 500k)</text>
+
+    <path d="M230 66 L250 66 M245 61 L250 66 L245 71" fill="none" stroke="#4d94ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <rect x="258" y="44" width="202" height="44" rx="9" fill="#1a1f29" stroke="#2a3242" stroke-width="1"/>
+    <text x="359" y="72" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="600" fill="#f3f4f6">FTP / FTPS / SFTP</text>
+  </g>
+
+  <!-- Column 3: Transfer Lane -->
+  <g transform="translate(676 237)">
+    <rect x="0" y="0" width="476" height="101" rx="14" fill="#141820" stroke="#23533a" stroke-width="1.5"/>
+    <text x="20" y="30" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="700" fill="#4ade80">Transfer Lane · Dedicated Pool</text>
+
+    <rect x="16" y="44" width="206" height="44" rx="9" fill="#1a1f29" stroke="#2a3242" stroke-width="1"/>
+    <text x="119" y="72" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16" font-weight="600" fill="#cbd5e1">1–8 Workers · Resume</text>
+
+    <path d="M230 66 L250 66 M245 61 L250 66 L245 71" fill="none" stroke="#4ade80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <rect x="258" y="44" width="202" height="44" rx="9" fill="#1a1f29" stroke="#2a3242" stroke-width="1"/>
+    <text x="359" y="72" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="600" fill="#f3f4f6">↑ Upload / ↓ Download</text>
+  </g>
+
+  <!-- Bottom Local Storage Strip -->
+  <g transform="translate(48 356)">
+    <rect x="0" y="0" width="1104" height="54" rx="12" fill="#141820" stroke="#2a3242" stroke-width="1.5"/>
+    <text x="22" y="33" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="600" fill="#cbd5e1">Atomic Local Storage:</text>
+
+    <rect x="234" y="11" width="142" height="32" rx="8" fill="#1a1f29" stroke="#2a3242" stroke-width="1"/>
+    <text x="305" y="32" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" fill="#ffd15c">sites.json</text>
+
+    <rect x="392" y="11" width="194" height="32" rx="8" fill="#1a1f29" stroke="#2a3242" stroke-width="1"/>
+    <text x="489" y="32" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" fill="#f87171">credentials.json</text>
+
+    <rect x="602" y="11" width="194" height="32" rx="8" fill="#1a1f29" stroke="#2a3242" stroke-width="1"/>
+    <text x="699" y="32" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" fill="#38bdf8">known_hosts.json</text>
+
+    <rect x="812" y="11" width="166" height="32" rx="8" fill="#1a1f29" stroke="#2a3242" stroke-width="1"/>
+    <text x="895" y="32" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" fill="#cbd5e1">settings.json</text>
+  </g>
+</svg>
