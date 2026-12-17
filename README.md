@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="./assets/readme/hero-zh.svg" width="100%" alt="FtpGo — 基于纯 Go (MyGo) 与 React 构建的跨平台多连接 FTP、FTPS 与 SFTP 桌面客户端">
+  <img src="./assets/readme/hero-zh.png" width="100%" alt="FtpGo — 基于纯 Go (MyGo) 与 React 构建的跨平台多连接 FTP、FTPS 与 SFTP 桌面客户端">
 </p>
 
 <p align="center">

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="FtpGo — Zero-CGO cross-platform multi-session FTP, FTPS, and SFTP desktop client built with Go (MyGo) and React">
+  <img src="./assets/readme/hero.png" width="100%" alt="FtpGo — Zero-CGO cross-platform multi-session FTP, FTPS, and SFTP desktop client built with Go (MyGo) and React">
 </p>
 
 <p align="center">
