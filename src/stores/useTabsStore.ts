@@ -194,6 +194,15 @@ export const useTabsStore = create<TabsState>((set, get) => ({
   },
 
   connectSiteInTab: async (site, secrets = {}, reuseCurrentIfIdle = true) => {
+    if (
+      site.authType === "password" &&
+      !site.hasPassword &&
+      !secrets.password &&
+      site.username !== "anonymous"
+    ) {
+      useAppStore.getState().setPasswordPromptSite(site);
+      return;
+    }
     const lang = useAppStore.getState().settings.language;
     const active = get().tabs.find((t) => t.id === get().activeTabId);
     let targetTabId =

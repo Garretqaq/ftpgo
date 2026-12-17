@@ -303,15 +303,11 @@ func (c *FTPClient) Mkdir(ctx context.Context, remotePath string) error {
 		}
 		_ = conn.MakeDir(c.encode(cur))
 	}
-	// Verify leaf directory exists via List or MakeDir on leaf if needed
-	if _, err := conn.List(c.encode(remotePath)); err != nil {
-		// Retry exact MakeDir so real error surfaces if creation failed
-		if mkErr := conn.MakeDir(c.encode(remotePath)); mkErr != nil {
-			// If directory already exists, List might fail only for non-dir; re-check parent
-			return nil
-		}
+	// Verify leaf directory exists; if not, surface the actual MakeDir error
+	if st, err := c.Stat(ctx, remotePath); err == nil && st.IsDir {
+		return nil
 	}
-	return nil
+	return conn.MakeDir(c.encode(remotePath))
 }
 
 func (c *FTPClient) Rename(ctx context.Context, oldPath, newPath string) error {

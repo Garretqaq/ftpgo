@@ -65,13 +65,18 @@ func (e *EditorService) ReadRemotePreview(sessionID, remotePath string) (model.P
 		limit = maxImagePreviewBytes
 	}
 
-	if st, err := e.app.Sessions.Stat(ctx, sessionID, remotePath); err == nil && st.Size > limit {
-		return model.PreviewResult{
-			Kind:     "too_large",
-			FileName: name,
-			MimeType: mimeType,
-			Size:     st.Size,
-		}, nil
+	var modTime time.Time
+	if st, err := e.app.Sessions.Stat(ctx, sessionID, remotePath); err == nil {
+		modTime = st.ModTime
+		if st.Size > limit {
+			return model.PreviewResult{
+				Kind:     "too_large",
+				FileName: name,
+				MimeType: mimeType,
+				Size:     st.Size,
+				ModTime:  modTime,
+			}, nil
+		}
 	}
 
 	data, err := e.app.Sessions.ReadBytes(ctx, sessionID, remotePath, limit)
@@ -93,6 +98,7 @@ func (e *EditorService) ReadRemotePreview(sessionID, remotePath string) (model.P
 			FileName: name,
 			MimeType: mimeType,
 			Size:     int64(len(data)),
+			ModTime:  modTime,
 			Content:  "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(data),
 		}, nil
 	}
@@ -103,6 +109,7 @@ func (e *EditorService) ReadRemotePreview(sessionID, remotePath string) (model.P
 			FileName: name,
 			MimeType: mimeType,
 			Size:     int64(len(data)),
+			ModTime:  modTime,
 		}, nil
 	}
 
@@ -111,13 +118,21 @@ func (e *EditorService) ReadRemotePreview(sessionID, remotePath string) (model.P
 		FileName: name,
 		MimeType: mimeType,
 		Size:     int64(len(data)),
+		ModTime:  modTime,
 		Content:  string(data),
 	}, nil
 }
 
-func (e *EditorService) SaveRemoteText(sessionID, remotePath, content string) error {
+func (e *EditorService) SaveRemoteText(sessionID, remotePath, content string, expectedModTime time.Time, force bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	if !force && !expectedModTime.IsZero() {
+		if st, err := e.app.Sessions.Stat(ctx, sessionID, remotePath); err == nil && !st.ModTime.IsZero() {
+			if st.ModTime.After(expectedModTime) {
+				return model.NewAppError("REMOTE_FILE_CHANGED", st.ModTime.Format(time.RFC3339))
+			}
+		}
+	}
 	return e.app.Sessions.WriteBytes(ctx, sessionID, remotePath, []byte(content))
 }
 

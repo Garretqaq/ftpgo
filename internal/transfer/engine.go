@@ -32,6 +32,7 @@ type taskEntry struct {
 	dial       protocol.DialOptions
 	batchRule  model.ConflictAction
 	cancelFunc context.CancelFunc
+	runGen     uint64
 	paused     bool
 	canceled   bool
 }
@@ -255,7 +256,15 @@ func (e *Engine) getOrCreatePool(dial protocol.DialOptions) *sitePool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if p, ok := e.pools[key]; ok {
-		return p
+		if p.maxConc == maxConc &&
+			p.dial.Site.Host == dial.Site.Host &&
+			p.dial.Site.Port == dial.Site.Port &&
+			p.dial.Site.Username == dial.Site.Username &&
+			p.dial.Secrets.Password == dial.Secrets.Password &&
+			p.dial.Secrets.Passphrase == dial.Secrets.Passphrase {
+			return p
+		}
+		p.closeAll()
 	}
 	p := newSitePool(e.opts.Factory, dial, maxConc)
 	e.pools[key] = p
@@ -270,6 +279,12 @@ func (e *Engine) SetDefaultMaxConcurrency(n int) {
 	}
 	e.mu.Lock()
 	e.opts.DefaultMaxConc = n
+	for key, p := range e.pools {
+		if p.dial.Site.MaxConcurrency <= 0 && p.maxConc != n {
+			p.closeAll()
+			e.pools[key] = newSitePool(e.opts.Factory, p.dial, n)
+		}
+	}
 	e.mu.Unlock()
 }
 
@@ -468,6 +483,11 @@ func (e *Engine) runTask(te *taskEntry) {
 		e.mu.Unlock()
 		return
 	}
+	if te.cancelFunc != nil {
+		te.cancelFunc()
+	}
+	te.runGen++
+	myGen := te.runGen
 	ctx, cancel := context.WithCancel(context.Background())
 	te.cancelFunc = cancel
 	te.task.Status = model.TransferRunning
@@ -490,14 +510,18 @@ func (e *Engine) runTask(te *taskEntry) {
 		lastErr = e.executeOnce(ctx, pool, te)
 		if lastErr == nil {
 			e.mu.Lock()
-			te.task.Status = model.TransferCompleted
-			te.task.TransferredBytes = te.task.TotalBytes
-			te.task.SpeedBps = 0
-			te.task.EtaSeconds = 0
-			te.task.UpdatedAt = time.Now()
-			snap := te.task
-			e.mu.Unlock()
-			e.emitImmediate(snap)
+			if te.runGen == myGen && !te.canceled && !te.paused {
+				te.task.Status = model.TransferCompleted
+				te.task.TransferredBytes = te.task.TotalBytes
+				te.task.SpeedBps = 0
+				te.task.EtaSeconds = 0
+				te.task.UpdatedAt = time.Now()
+				snap := te.task
+				e.mu.Unlock()
+				e.emitImmediate(snap)
+			} else {
+				e.mu.Unlock()
+			}
 			cancel()
 			return
 		}
@@ -506,14 +530,15 @@ func (e *Engine) runTask(te *taskEntry) {
 		}
 		if attempt < len(e.opts.RetryBackoff) {
 			e.mu.Lock()
-			te.task.Retries = attempt + 1
-			te.task.UpdatedAt = time.Now()
+			if te.runGen == myGen {
+				te.task.Retries = attempt + 1
+				te.task.UpdatedAt = time.Now()
+			}
 			e.mu.Unlock()
 			select {
 			case <-time.After(e.opts.RetryBackoff[attempt]):
 			case <-ctx.Done():
 				lastErr = ctx.Err()
-				break
 			}
 		}
 	}
@@ -521,6 +546,10 @@ func (e *Engine) runTask(te *taskEntry) {
 	cancel()
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	// If another ResumeTask superseded this run, do not overwrite its state
+	if te.runGen != myGen {
+		return
+	}
 	if te.canceled {
 		te.task.Status = model.TransferCanceled
 	} else if te.paused {
@@ -732,7 +761,7 @@ func (e *Engine) doUpload(ctx context.Context, client protocol.Client, te *taskE
 			case model.ConflictSkip:
 				return errSkipped
 			case model.ConflictOverwriteNewer:
-				if !srcInfo.ModTime().After(dstStat.ModTime) && srcSize == dstStat.Size {
+				if !srcInfo.ModTime().After(dstStat.ModTime) {
 					return errSkipped
 				}
 			case model.ConflictRename:
@@ -762,6 +791,12 @@ func (e *Engine) doUpload(ctx context.Context, client protocol.Client, te *taskE
 	}
 
 	w, err := client.OpenWrite(ctx, remotePath, offset)
+	if err != nil && offset > 0 {
+		// Server may not support REST offset resume; fall back cleanly to writing from byte 0
+		offset = 0
+		_, _ = f.Seek(0, io.SeekStart)
+		w, err = client.OpenWrite(ctx, remotePath, 0)
+	}
 	if err != nil {
 		return err
 	}
@@ -806,7 +841,7 @@ func (e *Engine) doDownload(ctx context.Context, client protocol.Client, te *tas
 			case model.ConflictSkip:
 				return errSkipped
 			case model.ConflictOverwriteNewer:
-				if !srcStat.ModTime.After(dstInfo.ModTime()) && srcStat.Size == dstInfo.Size() {
+				if !srcStat.ModTime.After(dstInfo.ModTime()) {
 					return errSkipped
 				}
 			case model.ConflictRename:
@@ -815,17 +850,16 @@ func (e *Engine) doDownload(ctx context.Context, client protocol.Client, te *tas
 				te.task.LocalPath = localPath
 				te.task.FileName = filepath.Base(localPath)
 				e.mu.Unlock()
-			case model.ConflictOverwrite:
-				// Check if pre-existing partial file is used for resume test case when offset=0 vs overwrite
-				if dstInfo.Size() > 0 && dstInfo.Size() < srcStat.Size && alreadyDone == 0 {
-					// When resuming manually after Pause/Resume, alreadyDone/resuming triggers offset; fresh overwrite starts at 0.
-					offset = 0
-				}
 			}
 		}
 	}
 
 	r, err := client.OpenRead(ctx, remotePath, offset)
+	if err != nil && offset > 0 {
+		// Server may not support REST offset resume; fall back cleanly to reading from byte 0
+		offset = 0
+		r, err = client.OpenRead(ctx, remotePath, 0)
+	}
 	if err != nil {
 		return err
 	}

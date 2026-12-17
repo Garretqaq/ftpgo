@@ -17,6 +17,7 @@ import { ConflictModal } from "./components/ConflictModal";
 import { HostKeyModal } from "./components/HostKeyModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { ConfirmDeleteModal } from "./components/ConfirmDeleteModal";
+import { PasswordPromptModal } from "./components/PasswordPromptModal";
 import { ToastContainer } from "./components/ToastContainer";
 
 export const App: React.FC = () => {
@@ -297,6 +298,7 @@ export const App: React.FC = () => {
       <HostKeyModal />
       <SettingsModal />
       <ConfirmDeleteModal />
+      <PasswordPromptModal />
       <ToastContainer />
     </div>
   );

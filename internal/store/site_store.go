@@ -165,18 +165,7 @@ func normalizeSiteDefaults(site model.SiteConfig) model.SiteConfig {
 		site.FTPSMode = model.FTPSModeNone
 	}
 	if site.Port <= 0 {
-		switch site.Protocol {
-		case model.ProtocolSFTP:
-			site.Port = 22
-		case model.ProtocolFTPS:
-			if site.FTPSMode == model.FTPSModeImplicit {
-				site.Port = 990
-			} else {
-				site.Port = 21
-			}
-		default:
-			site.Port = 21
-		}
+		site.Port = model.DefaultPort(site.Protocol, site.FTPSMode)
 	}
 	if site.MaxConcurrency <= 0 {
 		site.MaxConcurrency = 3

@@ -75,16 +75,30 @@ export const PreviewEditorModal: React.FC = () => {
     };
   }, [previewTarget, settings.language, addToast, setPreviewTarget]);
 
-  const handleSaveText = async () => {
+  const handleSaveText = async (force = false) => {
     if (!previewTarget || !result || result.kind !== "text") return;
     setSaving(true);
     try {
-      await EditorService.saveRemoteText(previewTarget.sessionId, previewTarget.remotePath, draft);
+      await EditorService.saveRemoteText(
+        previewTarget.sessionId,
+        previewTarget.remotePath,
+        draft,
+        result.modTime,
+        force
+      );
       setDirty(false);
       addToast("success", dict.previewModal.saved);
       if (activeTabId) void refreshPane(activeTabId, "remote");
     } catch (err) {
-      addToast("error", formatErrorMessage(err, settings.language));
+      const raw = err instanceof Error ? err.message : String(err ?? "");
+      if (!force && raw.includes("REMOTE_FILE_CHANGED")) {
+        if (window.confirm(dict.previewModal.remoteChangedConfirm)) {
+          await handleSaveText(true);
+          return;
+        }
+      } else {
+        addToast("error", formatErrorMessage(err, settings.language));
+      }
     } finally {
       setSaving(false);
     }

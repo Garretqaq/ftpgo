@@ -46,7 +46,6 @@ import { ConnectionTab, SortField, useTabsStore } from "../stores/useTabsStore";
 interface FilePaneProps {
   tab: ConnectionTab;
   side: "local" | "remote";
-  onCreateModeChange?: (fn: (kind: "folder" | "file") => void) => void;
 }
 
 export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
@@ -87,6 +86,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const filterInputRef = useRef<HTMLInputElement>(null);
   const pathInputRef = useRef<HTMLInputElement>(null);
+  const renameSubmittingRef = useRef(false);
 
   useEffect(() => {
     setPathDraft(pane.path);
@@ -234,10 +234,12 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
   };
 
   const handleSubmitRename = async (entry: Entry) => {
+    if (renameSubmittingRef.current) return;
+    renameSubmittingRef.current = true;
     const nextName = renameDraft.trim();
     setRenamingPath("");
-    if (!nextName || nextName === entry.name) return;
     try {
+      if (!nextName || nextName === entry.name) return;
       if (isRemote) {
         if (!tab.sessionId) return;
         await SessionService.rename(
@@ -254,6 +256,8 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
       await refreshPane(tab.id, side);
     } catch (err) {
       addToast("error", formatErrorMessage(err, settings.language));
+    } finally {
+      renameSubmittingRef.current = false;
     }
   };
 

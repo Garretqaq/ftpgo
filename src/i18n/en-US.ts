@@ -112,6 +112,10 @@ export const enUS = {
     cancel: "Cancel",
     reveal: "Reveal",
     allSessions: "All Tabs",
+    allLevels: "All Levels",
+    groupRunning: "Active & Queued",
+    groupFailed: "Failed & Conflict",
+    groupFinished: "Completed & Canceled",
     clearLogs: "Clear Logs",
     copyLogs: "Copy Logs",
     emptyQueue: "No transfer tasks",
@@ -208,6 +212,12 @@ export const enUS = {
     openExternal: "Open Externally",
     tooLarge: "File size ({size}) exceeds the safe inline preview limit. Download locally or open with an external editor.",
     binary: "Binary file detected ({size}). Inline text preview is unavailable.",
+    remoteChangedConfirm: "The remote file changed after you opened it. Overwrite anyway?",
+  },
+  passwordPrompt: {
+    title: "Enter Password",
+    desc: "This site has no saved password (e.g., from a redacted import). Enter password to connect:",
+    saveToKeychain: "Also save to OS keychain",
   },
   confirmDelete: {
     title: "Confirm Delete",

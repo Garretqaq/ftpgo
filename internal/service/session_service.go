@@ -49,18 +49,7 @@ func (s *SessionService) QuickConnect(site model.SiteConfig, secrets model.SiteS
 		site.Name = site.Host
 	}
 	if site.Port <= 0 {
-		switch site.Protocol {
-		case model.ProtocolSFTP:
-			site.Port = 22
-		case model.ProtocolFTPS:
-			if site.FTPSMode == model.FTPSModeImplicit {
-				site.Port = 990
-			} else {
-				site.Port = 21
-			}
-		default:
-			site.Port = 21
-		}
+		site.Port = model.DefaultPort(site.Protocol, site.FTPSMode)
 	}
 	if site.Charset == "" {
 		site.Charset = model.CharsetUTF8

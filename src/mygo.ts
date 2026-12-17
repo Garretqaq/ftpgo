@@ -112,8 +112,8 @@ export interface PreviewResult {
   fileName: string;
   mimeType: string;
   size: number;
+  modTime: string;
   content?: string;
-  truncated?: boolean;
 }
 
 export type ProtocolType = string;
@@ -274,7 +274,7 @@ export const EditorService = {
   discardTempEdit: bind<[string], void>("EditorService.DiscardTempEdit", (editID: string) => [editID]),
   openWithExternalEditor: bind<[string, string, string], string>("EditorService.OpenWithExternalEditor", (sessionID: string, remotePath: string, appPath: string) => [sessionID, remotePath, appPath]),
   readRemotePreview: bind<[string, string], PreviewResult>("EditorService.ReadRemotePreview", (sessionID: string, remotePath: string) => [sessionID, remotePath]),
-  saveRemoteText: bind<[string, string, string], void>("EditorService.SaveRemoteText", (sessionID: string, remotePath: string, content: string) => [sessionID, remotePath, content]),
+  saveRemoteText: bind<[string, string, string, string, boolean], void>("EditorService.SaveRemoteText", (sessionID: string, remotePath: string, content: string, expectedModTime: string, force: boolean) => [sessionID, remotePath, content, expectedModTime, force]),
   uploadEditedTempFile: bind<[string], void>("EditorService.UploadEditedTempFile", (editID: string) => [editID]),
 } as const;
 

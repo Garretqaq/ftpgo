@@ -57,6 +57,7 @@ interface AppState {
   deleteTarget: DeleteTarget | null;
   conflictQueue: ConflictPrompt[];
   hostKeyQueue: HostKeyPrompt[];
+  passwordPromptSite: SiteConfig | null;
   toasts: ToastItem[];
 
   initApp: () => Promise<void>;
@@ -81,6 +82,7 @@ interface AppState {
   shiftConflict: (conflictId: string) => void;
   pushHostKey: (p: HostKeyPrompt) => void;
   shiftHostKey: (promptId: string) => void;
+  setPasswordPromptSite: (site: SiteConfig | null) => void;
   addToast: (kind: ToastItem["kind"], message: string, actionLabel?: string, onAction?: () => void) => void;
   removeToast: (id: string) => void;
 }
@@ -126,6 +128,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   deleteTarget: null,
   conflictQueue: [],
   hostKeyQueue: [],
+  passwordPromptSite: null,
   toasts: [],
 
   initApp: async () => {
@@ -195,6 +198,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   pushHostKey: (p) => set((s) => ({ hostKeyQueue: [...s.hostKeyQueue, p] })),
   shiftHostKey: (promptId) =>
     set((s) => ({ hostKeyQueue: s.hostKeyQueue.filter((h) => h.promptId !== promptId) })),
+  setPasswordPromptSite: (site) => set({ passwordPromptSite: site }),
 
   addToast: (kind, message, actionLabel, onAction) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;

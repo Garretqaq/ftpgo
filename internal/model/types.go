@@ -219,12 +219,26 @@ type EditorSyncEvent struct {
 }
 
 type PreviewResult struct {
-	Kind      string `json:"kind"` // text | image | too_large | binary
-	FileName  string `json:"fileName"`
-	MimeType  string `json:"mimeType"`
-	Size      int64  `json:"size"`
-	Content   string `json:"content,omitempty"`
-	Truncated bool   `json:"truncated,omitempty"`
+	Kind     string    `json:"kind"` // text | image | too_large | binary
+	FileName string    `json:"fileName"`
+	MimeType string    `json:"mimeType"`
+	Size     int64     `json:"size"`
+	ModTime  time.Time `json:"modTime"`
+	Content  string    `json:"content,omitempty"`
+}
+
+func DefaultPort(proto ProtocolType, ftps FTPSMode) int {
+	switch proto {
+	case ProtocolSFTP:
+		return 22
+	case ProtocolFTPS:
+		if ftps == FTPSModeImplicit {
+			return 990
+		}
+		return 21
+	default:
+		return 21
+	}
 }
 
 type WindowBounds struct {

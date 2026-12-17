@@ -170,6 +170,10 @@ func (c *SFTPClient) Connect(ctx context.Context) error {
 	dialer := &net.Dialer{Timeout: 15 * time.Second}
 	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
+		if c.agentConn != nil {
+			_ = c.agentConn.Close()
+			c.agentConn = nil
+		}
 		c.log(model.LogError, "Dial failed: "+err.Error())
 		return model.NewAppError("CONNECT_FAILED", err.Error())
 	}
@@ -177,6 +181,10 @@ func (c *SFTPClient) Connect(ctx context.Context) error {
 	sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
 	if err != nil {
 		_ = conn.Close()
+		if c.agentConn != nil {
+			_ = c.agentConn.Close()
+			c.agentConn = nil
+		}
 		c.log(model.LogError, "SSH handshake failed: "+err.Error())
 		var appErr *model.AppError
 		if errors.As(err, &appErr) {
@@ -192,6 +200,10 @@ func (c *SFTPClient) Connect(ctx context.Context) error {
 	sftpClient, err := sftp.NewClient(sshClient)
 	if err != nil {
 		_ = sshClient.Close()
+		if c.agentConn != nil {
+			_ = c.agentConn.Close()
+			c.agentConn = nil
+		}
 		c.log(model.LogError, "SFTP subsystem failed: "+err.Error())
 		return model.NewAppError("CONNECT_FAILED", err.Error())
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"path"
+	"strings"
 	"sync"
 	"time"
 
@@ -327,7 +328,21 @@ func (m *Manager) CloseAll() {
 	}
 }
 
-func (m *Manager) withClient(sessionID string, fn func(ms *managedSession, c protocol.Client) error) error {
+func isTransientConnErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "connection reset") ||
+		strings.Contains(msg, "use of closed network connection") ||
+		strings.Contains(msg, "eof")
+}
+
+func (m *Manager) withClient(ctx context.Context, sessionID string, fn func(ms *managedSession, c protocol.Client) error) error {
 	ms, err := m.getSession(sessionID)
 	if err != nil {
 		return err
@@ -337,12 +352,29 @@ func (m *Manager) withClient(sessionID string, fn func(ms *managedSession, c pro
 	if ms.closed || ms.client == nil {
 		return model.NewAppError("NOT_CONNECTED", sessionID)
 	}
-	return fn(ms, ms.client)
+	err = fn(ms, ms.client)
+	if err != nil && ctx.Err() == nil && isTransientConnErr(err) {
+		ms.status = model.SessionReconnecting
+		m.emitState(ms, model.SessionReconnecting, err.Error())
+		_ = ms.client.Close()
+		ms.client = nil
+		nc, recErr := m.dialClient(ctx, ms.id, ms.site, ms.secrets)
+		if recErr != nil {
+			ms.status = model.SessionError
+			m.emitState(ms, model.SessionError, recErr.Error())
+			return err
+		}
+		ms.client = nc
+		ms.status = model.SessionConnected
+		m.emitState(ms, model.SessionConnected, "reconnected")
+		return fn(ms, ms.client)
+	}
+	return err
 }
 
 func (m *Manager) List(ctx context.Context, sessionID, remotePath string) ([]model.Entry, error) {
 	var out []model.Entry
-	err := m.withClient(sessionID, func(ms *managedSession, c protocol.Client) error {
+	err := m.withClient(ctx, sessionID, func(ms *managedSession, c protocol.Client) error {
 		if remotePath == "" {
 			remotePath = ms.remotePath
 		}
@@ -359,7 +391,7 @@ func (m *Manager) List(ctx context.Context, sessionID, remotePath string) ([]mod
 
 func (m *Manager) Stat(ctx context.Context, sessionID, remotePath string) (*model.Entry, error) {
 	var out *model.Entry
-	err := m.withClient(sessionID, func(_ *managedSession, c protocol.Client) error {
+	err := m.withClient(ctx, sessionID, func(_ *managedSession, c protocol.Client) error {
 		st, err := c.Stat(ctx, remotePath)
 		out = st
 		return err
@@ -368,31 +400,31 @@ func (m *Manager) Stat(ctx context.Context, sessionID, remotePath string) (*mode
 }
 
 func (m *Manager) Mkdir(ctx context.Context, sessionID, remotePath string) error {
-	return m.withClient(sessionID, func(_ *managedSession, c protocol.Client) error {
+	return m.withClient(ctx, sessionID, func(_ *managedSession, c protocol.Client) error {
 		return c.Mkdir(ctx, remotePath)
 	})
 }
 
 func (m *Manager) Rename(ctx context.Context, sessionID, oldPath, newPath string) error {
-	return m.withClient(sessionID, func(_ *managedSession, c protocol.Client) error {
+	return m.withClient(ctx, sessionID, func(_ *managedSession, c protocol.Client) error {
 		return c.Rename(ctx, oldPath, newPath)
 	})
 }
 
 func (m *Manager) Remove(ctx context.Context, sessionID, remotePath string, recursive bool) error {
-	return m.withClient(sessionID, func(_ *managedSession, c protocol.Client) error {
+	return m.withClient(ctx, sessionID, func(_ *managedSession, c protocol.Client) error {
 		return c.Remove(ctx, remotePath, recursive)
 	})
 }
 
 func (m *Manager) Chmod(ctx context.Context, sessionID, remotePath string, mode uint32) error {
-	return m.withClient(sessionID, func(_ *managedSession, c protocol.Client) error {
+	return m.withClient(ctx, sessionID, func(_ *managedSession, c protocol.Client) error {
 		return c.Chmod(ctx, remotePath, mode)
 	})
 }
 
 func (m *Manager) CreateEmptyFile(ctx context.Context, sessionID, remotePath string) error {
-	return m.withClient(sessionID, func(_ *managedSession, c protocol.Client) error {
+	return m.withClient(ctx, sessionID, func(_ *managedSession, c protocol.Client) error {
 		w, err := c.OpenWrite(ctx, remotePath, 0)
 		if err != nil {
 			return err
@@ -403,7 +435,7 @@ func (m *Manager) CreateEmptyFile(ctx context.Context, sessionID, remotePath str
 
 func (m *Manager) ReadBytes(ctx context.Context, sessionID, remotePath string, maxBytes int64) ([]byte, error) {
 	var data []byte
-	err := m.withClient(sessionID, func(_ *managedSession, c protocol.Client) error {
+	err := m.withClient(ctx, sessionID, func(_ *managedSession, c protocol.Client) error {
 		r, err := c.OpenRead(ctx, remotePath, 0)
 		if err != nil {
 			return err
@@ -430,7 +462,7 @@ func (m *Manager) ReadBytes(ctx context.Context, sessionID, remotePath string, m
 }
 
 func (m *Manager) WriteBytes(ctx context.Context, sessionID, remotePath string, content []byte) error {
-	return m.withClient(sessionID, func(_ *managedSession, c protocol.Client) error {
+	return m.withClient(ctx, sessionID, func(_ *managedSession, c protocol.Client) error {
 		w, err := c.OpenWrite(ctx, remotePath, 0)
 		if err != nil {
 			return err

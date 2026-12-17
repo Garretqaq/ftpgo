@@ -112,6 +112,10 @@ export const zhCN = {
     cancel: "取消",
     reveal: "打开位置",
     allSessions: "全部标签页",
+    allLevels: "全部级别",
+    groupRunning: "进行中与等待",
+    groupFailed: "失败与冲突",
+    groupFinished: "已完成与取消",
     clearLogs: "清空日志",
     copyLogs: "复制日志",
     emptyQueue: "当前没有传输任务",
@@ -208,6 +212,12 @@ export const zhCN = {
     openExternal: "外部编辑器打开",
     tooLarge: "文件体积 ({size}) 超过内置预览安全阈值，建议下载到本地或使用外部编辑器打开。",
     binary: "检测到二进制文件 ({size})，暂不支持文本预览。",
+    remoteChangedConfirm: "远程文件在打开后已被其他端修改，确定仍要强制覆盖吗？",
+  },
+  passwordPrompt: {
+    title: "请输入连接密码",
+    desc: "该站点尚未保存密码（例如从脱敏配置导入），请输入密码以连接：",
+    saveToKeychain: "同时保存到系统钥匙串",
   },
   confirmDelete: {
     title: "确认删除",

@@ -280,5 +280,14 @@ func buildAppMenu(lang string, emitAction func(string), container *service.AppCo
 	if runtime.GOOS == "darwin" {
 		items = append(items, &mygo.MenuItem{Role: mygo.RoleWindowMenu})
 	}
+	items = append(items, &mygo.MenuItem{
+		Label: tr("帮助", "Help"),
+		Submenu: []*mygo.MenuItem{
+			{
+				Label: tr("关于 FtpGo 与运行环境...", "About FtpGo & Environment..."),
+				Click: func(*mygo.MenuItem, *mygo.Window) { emitAction("open-settings") },
+			},
+		},
+	})
 	return mygo.NewMenu(items)
 }
