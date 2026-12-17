@@ -7,6 +7,7 @@ import {
   ArrowRight,
   ArrowUp,
   ChevronRight,
+  Columns2,
   Copy,
   Download,
   Edit3,
@@ -20,6 +21,7 @@ import {
   FolderOpen,
   FolderPlus,
   Lock,
+  PanelRight,
   Pencil,
   RefreshCw,
   Search,
@@ -77,6 +79,9 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
 
   const {
     settings,
+    viewMode,
+    setViewMode,
+    setActiveNav,
     focusedPane,
     setFocusedPane,
     setPreviewTarget,
@@ -463,6 +468,51 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
           >
             {pane.showHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
           </button>
+
+          {isRemote && (
+            <>
+              <div className="w-px h-4 mx-1" style={{ backgroundColor: "var(--border-color)" }} />
+              <div
+                className="inline-flex items-center p-0.5 rounded-lg border text-[11px]"
+                style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
+              >
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setViewMode("dual");
+                  }}
+                  title={dict.topBar.dualPane}
+                  className="flex items-center gap-1 px-2 h-6 rounded-md font-medium transition-all cursor-pointer"
+                  style={{
+                    backgroundColor: viewMode === "dual" ? "var(--bg-surface)" : "transparent",
+                    color: viewMode === "dual" ? "var(--text-primary)" : "var(--text-secondary)",
+                    boxShadow: viewMode === "dual" ? "var(--shadow-card)" : "none",
+                  }}
+                >
+                  <Columns2 className="w-3 h-3" />
+                  <span>{dict.pane.dualShort}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setViewMode("single");
+                  }}
+                  title={dict.topBar.singlePane}
+                  className="flex items-center gap-1 px-2 h-6 rounded-md font-medium transition-all cursor-pointer"
+                  style={{
+                    backgroundColor: viewMode === "single" ? "var(--bg-surface)" : "transparent",
+                    color: viewMode === "single" ? "var(--text-primary)" : "var(--text-secondary)",
+                    boxShadow: viewMode === "single" ? "var(--shadow-card)" : "none",
+                  }}
+                >
+                  <PanelRight className="w-3 h-3" />
+                  <span>{dict.pane.singleShort}</span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -629,12 +679,19 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
           style={{ color: "var(--text-muted)" }}
         >
           <div>{tab.statusMsg || dict.pane.notConnected}</div>
-          {tab.siteSnapshot && (
+          {tab.siteSnapshot ? (
             <button
               onClick={() => void reconnectTab(tab.id)}
               className="ftpgo-btn-primary px-4 h-8 rounded-lg font-medium cursor-pointer"
             >
               {dict.pane.reconnectBtn}
+            </button>
+          ) : (
+            <button
+              onClick={() => setActiveNav("sites")}
+              className="ftpgo-btn-secondary px-4 h-8 rounded-lg font-medium cursor-pointer"
+            >
+              {dict.pane.goToSites}
             </button>
           )}
         </div>

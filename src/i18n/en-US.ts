@@ -122,6 +122,9 @@ export const enUS = {
     fileNamePlaceholder: "New file name",
     notConnected: "Not connected to remote server",
     reconnectBtn: "Reconnect",
+    dualShort: "Dual",
+    singleShort: "Single",
+    goToSites: "Choose a Site",
   },
   drawer: {
     queueTab: "Transfer Queue",

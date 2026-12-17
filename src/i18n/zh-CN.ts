@@ -122,6 +122,9 @@ export const zhCN = {
     fileNamePlaceholder: "新建文件名称",
     notConnected: "尚未连接到远程服务器",
     reconnectBtn: "尝试重连",
+    dualShort: "双栏",
+    singleShort: "单栏",
+    goToSites: "选择站点连接",
   },
   drawer: {
     queueTab: "传输队列",
