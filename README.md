@@ -13,6 +13,31 @@
 
 ---
 
+## Screenshots
+
+<p align="center">
+  <img src="./assets/readme/screenshot-workspace.png" width="100%" alt="FtpGo dual-pane local and remote workspace in dark theme with live transfer queue progress">
+  <br>
+  <em>Dual-pane workspace (Local ↔ Remote) with cached directory browsing and live transfer queue</em>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./assets/readme/screenshot-sites.png" width="100%" alt="FtpGo site manager in light theme showing grouped FTP, FTPS, and SFTP hosts with environment tags">
+      <br>
+      <em>Multi-protocol Site Manager (Light Theme)</em>
+    </td>
+    <td width="50%" align="center">
+      <img src="./assets/readme/screenshot-editor.png" width="100%" alt="FtpGo built-in CodeMirror 6 modal editing a remote YAML deployment file with syntax highlighting">
+      <br>
+      <em>Built-in CodeMirror 6 Remote Editor</em>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Why FtpGo
 
 Most lightweight file transfer tools freeze directory navigation during large uploads or choke on directories with tens of thousands of entries. FtpGo separates the UI, control sessions, and transfer pools into clean Go services bridged over MyGo's zero-CGO WebView runtime:
