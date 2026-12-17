@@ -1,0 +1,10 @@
+node_modules/
+dist/
+build/
+.DS_Store
+*.exe
+*.app
+*.dmg
+*.log
+ftpgo
+/tmp/
