@@ -229,25 +229,24 @@ export const App: React.FC = () => {
           {showWelcome ? (
             <div className="flex-1 flex items-center justify-center p-8">
               <div
-                className="max-w-lg w-full rounded-2xl border p-8 text-center space-y-5 shadow-sm"
+                className="max-w-xl w-full rounded-2xl border p-10 text-center space-y-6 shadow-sm"
                 style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
               >
-                <div
-                  className="mx-auto w-14 h-14 rounded-2xl flex items-center justify-center text-white text-2xl font-bold shadow"
-                  style={{ backgroundColor: "var(--primary)" }}
-                >
-                  F
-                </div>
-                <div className="space-y-1.5">
-                  <h1 className="text-lg font-bold">{dict.welcome.title}</h1>
-                  <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                <img
+                  src="/icon.png"
+                  alt="FtpGo"
+                  className="mx-auto w-20 h-20 rounded-2xl object-cover shadow-md"
+                />
+                <div className="space-y-2">
+                  <h1 className="text-xl font-bold">{dict.welcome.title}</h1>
+                  <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
                     {dict.welcome.subtitle}
                   </p>
                 </div>
-                <div className="flex items-center justify-center gap-3 text-xs">
+                <div className="flex items-center justify-center gap-3 text-sm">
                   <button
                     onClick={() => openSiteModal(null)}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-white font-medium cursor-pointer"
+                    className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-white font-medium cursor-pointer"
                     style={{ backgroundColor: "var(--primary)" }}
                   >
                     <Plus className="w-4 h-4" />
@@ -255,7 +254,7 @@ export const App: React.FC = () => {
                   </button>
                   <button
                     onClick={() => void handleImportWelcome()}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg border cursor-pointer"
+                    className="flex items-center gap-2 px-4 py-2.5 rounded-lg border cursor-pointer"
                     style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
                   >
                     <Download className="w-4 h-4" />
@@ -263,7 +262,7 @@ export const App: React.FC = () => {
                   </button>
                   <button
                     onClick={() => setQuickConnectOpen(true)}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg border cursor-pointer"
+                    className="flex items-center gap-2 px-4 py-2.5 rounded-lg border cursor-pointer"
                     style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
                   >
                     <Zap className="w-4 h-4" />
@@ -271,7 +270,7 @@ export const App: React.FC = () => {
                   </button>
                 </div>
                 <div
-                  className="flex items-center justify-center gap-1.5 text-[11px] pt-2"
+                  className="flex items-center justify-center gap-1.5 text-xs pt-2"
                   style={{ color: "var(--text-muted)" }}
                 >
                   <Upload className="w-3.5 h-3.5" />

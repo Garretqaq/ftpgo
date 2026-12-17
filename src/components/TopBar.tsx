@@ -151,12 +151,7 @@ export const TopBar: React.FC = () => {
             <PanelLeft className="w-4 h-4" style={{ color: "var(--primary)" }} />
           </button>
           <div className="flex items-center gap-1.5 font-semibold tracking-tight text-sm" style={{ color: "var(--navy)" }}>
-            <span
-              className="inline-flex items-center justify-center w-5 h-5 rounded-md text-white text-xs font-bold"
-              style={{ backgroundColor: "var(--primary)" }}
-            >
-              F
-            </span>
+            <img src="/icon.png" alt="FtpGo" className="w-5 h-5 rounded-md object-cover shadow-xs" />
             <span>FtpGo</span>
           </div>
         </div>

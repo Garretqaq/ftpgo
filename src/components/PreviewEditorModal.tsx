@@ -143,27 +143,36 @@ export const PreviewEditorModal: React.FC = () => {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  useEffect(() => {
+    if (!previewTarget) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !dirty) setPreviewTarget(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [previewTarget, dirty, setPreviewTarget]);
+
   if (!previewTarget) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-6">
       <div
-        className="w-full max-w-4xl h-[80vh] rounded-xl border shadow-2xl flex flex-col overflow-hidden"
+        className="w-[90vw] max-w-6xl h-[86vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden"
         style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
       >
         <div
-          className="flex items-center justify-between px-4 py-2.5 border-b text-xs"
+          className="flex items-center justify-between px-5 py-3.5 border-b text-sm"
           style={{ borderColor: "var(--border-color)" }}
         >
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <span className="font-semibold truncate">{previewTarget.remotePath}</span>
             {dirty && (
-              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 font-medium">
+              <span className="px-2 py-0.5 rounded text-xs bg-amber-500/15 text-amber-600 dark:text-amber-400 font-medium">
                 {dict.previewModal.unsaved}
               </span>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <button
               onClick={async () => {
                 try {
@@ -177,24 +186,27 @@ export const PreviewEditorModal: React.FC = () => {
                   addToast("error", formatErrorMessage(err, settings.language));
                 }
               }}
-              className="flex items-center gap-1 px-2.5 py-1 rounded border cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm cursor-pointer"
               style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
             >
-              <Edit3 className="w-3.5 h-3.5" />
+              <Edit3 className="w-4 h-4" />
               <span>{dict.previewModal.openExternal}</span>
             </button>
             {result?.kind === "text" && (
               <button
                 onClick={() => void handleSaveText()}
                 disabled={saving || !dirty}
-                className="flex items-center gap-1 px-3 py-1 rounded text-white font-medium cursor-pointer disabled:opacity-50"
+                className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-white font-medium text-sm cursor-pointer disabled:opacity-50"
                 style={{ backgroundColor: "var(--primary)" }}
               >
-                <Save className="w-3.5 h-3.5" />
+                <Save className="w-4 h-4" />
                 <span>{saving ? dict.previewModal.saving : dict.previewModal.save}</span>
               </button>
             )}
-            <button onClick={() => setPreviewTarget(null)} className="p-1 rounded hover:bg-black/5 cursor-pointer">
+            <button
+              onClick={() => setPreviewTarget(null)}
+              className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+            >
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -202,7 +214,7 @@ export const PreviewEditorModal: React.FC = () => {
 
         <div className="flex-1 overflow-auto relative">
           {loading ? (
-            <div className="h-full flex items-center justify-center text-xs" style={{ color: "var(--text-muted)" }}>
+            <div className="h-full flex items-center justify-center text-sm" style={{ color: "var(--text-muted)" }}>
               {dict.common.loading}
             </div>
           ) : result?.kind === "image" ? (
@@ -210,9 +222,9 @@ export const PreviewEditorModal: React.FC = () => {
               <img src={result.content} alt={result.fileName} className="max-w-full max-h-full object-contain rounded shadow" />
             </div>
           ) : result?.kind === "text" ? (
-            <div ref={editorHostRef} className="h-full text-[13px] selectable-text [&_.cm-editor]:h-full" />
+            <div ref={editorHostRef} className="h-full text-sm selectable-text [&_.cm-editor]:h-full" />
           ) : (
-            <div className="h-full flex flex-col items-center justify-center gap-3 p-6 text-xs text-center max-w-md mx-auto">
+            <div className="h-full flex flex-col items-center justify-center gap-3 p-6 text-sm text-center max-w-lg mx-auto">
               <p style={{ color: "var(--text-secondary)" }}>
                 {result?.kind === "too_large"
                   ? dict.previewModal.tooLarge.replace("{size}", formatBytes(result.size))

@@ -188,7 +188,7 @@ export const Sidebar: React.FC = () => {
 
   return (
     <aside
-      className="w-64 shrink-0 flex flex-col border-r h-full"
+      className="w-72 shrink-0 flex flex-col border-r h-full"
       style={{
         backgroundColor: "var(--bg-surface)",
         borderColor: "var(--border-color)",

@@ -13,6 +13,15 @@ export const SettingsModal: React.FC = () => {
     if (settingsOpen) setForm(settings);
   }, [settingsOpen, settings]);
 
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSettingsOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [settingsOpen, setSettingsOpen]);
+
   if (!settingsOpen) return null;
 
   const handleSave = async (e: React.FormEvent) => {
@@ -26,42 +35,57 @@ export const SettingsModal: React.FC = () => {
     }
   };
 
+  const inputCls =
+    "w-full px-3 py-2 rounded-lg border outline-none text-sm transition-colors focus:border-[var(--primary)]";
+  const inputStyle = { backgroundColor: "var(--bg-app)", borderColor: "var(--border-color)" };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-6">
       <form
         onSubmit={handleSave}
-        className="w-full max-w-lg rounded-xl border shadow-2xl text-xs"
+        className="w-full max-w-2xl rounded-2xl border shadow-2xl flex flex-col max-h-[90vh] text-sm"
         style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
       >
-        <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: "var(--border-color)" }}>
-          <h3 className="font-semibold text-sm">{dict.settingsModal.title}</h3>
-          <button type="button" onClick={() => setSettingsOpen(false)} className="p-1 cursor-pointer">
+        <div
+          className="flex items-center justify-between px-6 py-4 border-b"
+          style={{ borderColor: "var(--border-color)" }}
+        >
+          <h3 className="font-semibold text-base">{dict.settingsModal.title}</h3>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(false)}
+            className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-4 space-y-3">
-          <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1">
-              <span className="font-medium">{dict.settingsModal.theme}</span>
+        <div className="p-6 overflow-y-auto space-y-4">
+          <div className="grid grid-cols-2 gap-4">
+            <label className="space-y-1.5 block">
+              <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                {dict.settingsModal.theme}
+              </span>
               <select
                 value={form.theme}
                 onChange={(e) => setForm({ ...form, theme: e.target.value })}
-                className="w-full px-2.5 py-1.5 rounded border outline-none"
-                style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-color)" }}
+                className={inputCls}
+                style={inputStyle}
               >
                 <option value="system">{dict.topBar.themeSystem}</option>
                 <option value="light">{dict.topBar.themeLight}</option>
                 <option value="dark">{dict.topBar.themeDark}</option>
               </select>
             </label>
-            <label className="space-y-1">
-              <span className="font-medium">{dict.settingsModal.language}</span>
+            <label className="space-y-1.5 block">
+              <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                {dict.settingsModal.language}
+              </span>
               <select
                 value={form.language}
                 onChange={(e) => setForm({ ...form, language: e.target.value })}
-                className="w-full px-2.5 py-1.5 rounded border outline-none"
-                style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-color)" }}
+                className={inputCls}
+                style={inputStyle}
               >
                 <option value="zh-CN">简体中文</option>
                 <option value="en-US">English</option>
@@ -69,40 +93,46 @@ export const SettingsModal: React.FC = () => {
             </label>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1">
-              <span className="font-medium">{dict.settingsModal.maxConcurrency}</span>
+          <div className="grid grid-cols-2 gap-4">
+            <label className="space-y-1.5 block">
+              <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                {dict.settingsModal.maxConcurrency}
+              </span>
               <input
                 type="number"
                 min={1}
                 max={8}
                 value={form.maxConcurrency}
                 onChange={(e) => setForm({ ...form, maxConcurrency: Number(e.target.value) })}
-                className="w-full px-2.5 py-1.5 rounded border outline-none"
-                style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-color)" }}
+                className={inputCls}
+                style={inputStyle}
               />
             </label>
-            <label className="space-y-1">
-              <span className="font-medium">{dict.settingsModal.keepAliveSeconds}</span>
+            <label className="space-y-1.5 block">
+              <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                {dict.settingsModal.keepAliveSeconds}
+              </span>
               <input
                 type="number"
                 min={10}
                 max={300}
                 value={form.keepAliveSeconds}
                 onChange={(e) => setForm({ ...form, keepAliveSeconds: Number(e.target.value) })}
-                className="w-full px-2.5 py-1.5 rounded border outline-none"
-                style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-color)" }}
+                className={inputCls}
+                style={inputStyle}
               />
             </label>
           </div>
 
-          <label className="block space-y-1">
-            <span className="font-medium">{dict.settingsModal.defaultConflict}</span>
+          <label className="block space-y-1.5">
+            <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+              {dict.settingsModal.defaultConflict}
+            </span>
             <select
               value={form.defaultConflictAction}
               onChange={(e) => setForm({ ...form, defaultConflictAction: e.target.value as ConflictAction })}
-              className="w-full px-2.5 py-1.5 rounded border outline-none"
-              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-color)" }}
+              className={inputCls}
+              style={inputStyle}
             >
               <option value="ask">{dict.settingsModal.conflictAsk}</option>
               <option value="overwrite">{dict.settingsModal.conflictOverwrite}</option>
@@ -112,15 +142,17 @@ export const SettingsModal: React.FC = () => {
             </select>
           </label>
 
-          <div className="space-y-1">
-            <span className="font-medium block">{dict.settingsModal.externalEditor}</span>
+          <div className="space-y-1.5">
+            <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+              {dict.settingsModal.externalEditor}
+            </span>
             <div className="flex gap-2">
               <input
                 value={form.externalEditorPath}
                 onChange={(e) => setForm({ ...form, externalEditorPath: e.target.value })}
                 placeholder="/Applications/Visual Studio Code.app"
-                className="flex-1 px-2.5 py-1.5 rounded border outline-none"
-                style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-color)" }}
+                className={inputCls}
+                style={inputStyle}
               />
               <button
                 type="button"
@@ -134,7 +166,7 @@ export const SettingsModal: React.FC = () => {
                   });
                   if (files?.[0]) setForm({ ...form, externalEditorPath: files[0] });
                 }}
-                className="px-2.5 py-1.5 rounded border cursor-pointer"
+                className="px-3.5 py-2 rounded-lg border text-sm shrink-0 cursor-pointer"
                 style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
               >
                 {dict.common.browse}
@@ -142,28 +174,36 @@ export const SettingsModal: React.FC = () => {
             </div>
           </div>
 
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.autoUploadOnSave}
-              onChange={(e) => setForm({ ...form, autoUploadOnSave: e.target.checked })}
-            />
-            <span>{dict.settingsModal.autoUploadOnSave}</span>
-          </label>
+          <div className="space-y-2.5 pt-1">
+            <label className="flex items-center gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.autoUploadOnSave}
+                onChange={(e) => setForm({ ...form, autoUploadOnSave: e.target.checked })}
+                className="w-4 h-4"
+              />
+              <span>{dict.settingsModal.autoUploadOnSave}</span>
+            </label>
 
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.showHiddenFiles}
-              onChange={(e) => setForm({ ...form, showHiddenFiles: e.target.checked })}
-            />
-            <span>{dict.settingsModal.showHiddenFiles}</span>
-          </label>
+            <label className="flex items-center gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.showHiddenFiles}
+                onChange={(e) => setForm({ ...form, showHiddenFiles: e.target.checked })}
+                className="w-4 h-4"
+              />
+              <span>{dict.settingsModal.showHiddenFiles}</span>
+            </label>
+          </div>
 
           {appInfo && (
             <div
-              className="p-2.5 rounded border text-[11px] space-y-0.5 selectable-text"
-              style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)", color: "var(--text-secondary)" }}
+              className="p-3.5 rounded-xl border text-xs space-y-1 selectable-text"
+              style={{
+                backgroundColor: "var(--bg-subtle)",
+                borderColor: "var(--border-color)",
+                color: "var(--text-secondary)",
+              }}
             >
               <div className="font-semibold">
                 {appInfo.name} v{appInfo.version} ({appInfo.os}/{appInfo.arch})
@@ -174,18 +214,21 @@ export const SettingsModal: React.FC = () => {
           )}
         </div>
 
-        <div className="flex justify-end gap-2 px-4 py-3 border-t" style={{ borderColor: "var(--border-color)" }}>
+        <div
+          className="flex justify-end gap-2.5 px-6 py-4 border-t"
+          style={{ borderColor: "var(--border-color)" }}
+        >
           <button
             type="button"
             onClick={() => setSettingsOpen(false)}
-            className="px-3 py-1.5 rounded border cursor-pointer"
+            className="px-4 py-2 rounded-lg border font-medium cursor-pointer"
             style={{ borderColor: "var(--border-color)" }}
           >
             {dict.common.cancel}
           </button>
           <button
             type="submit"
-            className="px-4 py-1.5 rounded text-white font-medium cursor-pointer"
+            className="px-5 py-2 rounded-lg text-white font-medium cursor-pointer"
             style={{ backgroundColor: "var(--primary)" }}
           >
             {dict.common.save}
