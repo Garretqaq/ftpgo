@@ -277,7 +277,7 @@ export const SitesView: React.FC = () => {
 
           <div className="w-32">
             <Select
-              size="md"
+              size="lg"
               value={protoFilter}
               onChange={setProtoFilter}
               options={[
@@ -292,7 +292,7 @@ export const SitesView: React.FC = () => {
           <button
             type="button"
             onClick={tryParseQuickTarget}
-            className="ftpgo-btn-secondary h-[38px] px-3.5 rounded-lg text-[13px] font-medium flex items-center gap-1.5 cursor-pointer"
+            className="ftpgo-btn-secondary h-9 px-3.5 rounded-lg text-[13px] font-medium flex items-center gap-1.5 cursor-pointer"
           >
             <Zap className="w-3.5 h-3.5" />
             <span>{dict.topBar.quickConnect}</span>
@@ -303,7 +303,7 @@ export const SitesView: React.FC = () => {
           <button
             type="button"
             onClick={() => void handleImport()}
-            className="ftpgo-btn-secondary h-[38px] px-3.5 rounded-lg text-[13px] font-medium flex items-center gap-1.5 cursor-pointer"
+            className="ftpgo-btn-secondary h-9 px-3.5 rounded-lg text-[13px] font-medium flex items-center gap-1.5 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>{dict.sidebar.importSites}</span>
@@ -312,7 +312,7 @@ export const SitesView: React.FC = () => {
           <button
             type="button"
             onClick={() => void handleExport([])}
-            className="ftpgo-btn-secondary h-[38px] px-3.5 rounded-lg text-[13px] font-medium flex items-center gap-1.5 cursor-pointer"
+            className="ftpgo-btn-secondary h-9 px-3.5 rounded-lg text-[13px] font-medium flex items-center gap-1.5 cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" />
             <span>{dict.sidebar.exportSites}</span>
@@ -321,7 +321,7 @@ export const SitesView: React.FC = () => {
           <button
             type="button"
             onClick={() => openSiteModal(null)}
-            className="ftpgo-btn-ink h-[38px] px-4 rounded-lg text-[13px] font-medium flex items-center gap-1.5 cursor-pointer"
+            className="ftpgo-btn-ink h-9 px-4 rounded-lg text-[13px] font-medium flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>{dict.sidebar.newSite}</span>

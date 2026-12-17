@@ -23,7 +23,9 @@ export const SegmentedControl: React.FC<SegmentedControlProps> = ({
   const isSm = size === "sm";
   return (
     <div
-      className={`inline-flex items-center p-1 rounded-xl border ${fullWidth ? "w-full" : ""}`}
+      className={`inline-flex items-center ${isSm ? "p-0.5 rounded-lg" : "p-1 rounded-xl"} border ${
+        fullWidth ? "w-full" : ""
+      }`}
       style={{
         backgroundColor: "var(--bg-subtle)",
         borderColor: "var(--border-color)",
@@ -37,7 +39,7 @@ export const SegmentedControl: React.FC<SegmentedControlProps> = ({
             type="button"
             onClick={() => onChange(opt.value)}
             className={`${fullWidth ? "flex-1" : ""} ${
-              isSm ? "px-2.5 h-7 text-xs rounded-lg" : "px-3.5 h-8 text-sm rounded-lg"
+              isSm ? "px-2.5 h-7 text-xs rounded-md" : "px-3.5 h-8 text-[13px] rounded-lg"
             } font-medium transition-all cursor-pointer whitespace-nowrap`}
             style={{
               backgroundColor: active ? "var(--bg-surface)" : "transparent",

@@ -11,7 +11,7 @@ interface SelectProps {
   value: string;
   options: SelectOption[];
   onChange: (value: string) => void;
-  size?: "sm" | "md";
+  size?: "sm" | "md" | "lg";
   className?: string;
   placeholder?: string;
   disabled?: boolean;
@@ -117,9 +117,12 @@ export const Select: React.FC<SelectProps> = ({
   }, [open, options, value, highlightIdx, onChange]);
 
   const isSm = size === "sm";
+  const isLg = size === "lg";
   const triggerCls = isSm
-    ? "h-7 px-2 text-xs rounded-md gap-1.5"
-    : "h-[38px] px-3 text-sm rounded-lg gap-2";
+    ? "h-7 px-2.5 text-xs rounded-md gap-1.5"
+    : isLg
+    ? "h-9 px-3 text-[13.5px] rounded-lg gap-2"
+    : "h-8 px-3 text-[13px] rounded-lg gap-2";
 
   return (
     <>
@@ -130,15 +133,19 @@ export const Select: React.FC<SelectProps> = ({
         onClick={() => setOpen((v) => !v)}
         className={`w-full flex items-center justify-between border outline-none transition-all cursor-pointer disabled:opacity-50 text-left ${triggerCls} ${className}`}
         style={{
-          backgroundColor: isSm ? "var(--bg-surface)" : open ? "var(--bg-surface)" : "var(--bg-app)",
+          backgroundColor: isLg && !open ? "var(--bg-subtle)" : "var(--bg-surface)",
           borderColor: open ? "var(--primary)" : "var(--border-color)",
-          boxShadow: open ? "0 0 0 3px rgba(37, 123, 255, 0.14)" : "none",
+          boxShadow: open
+            ? "0 0 0 3px rgba(37, 123, 255, 0.12)"
+            : isLg
+            ? "none"
+            : "var(--shadow-card)",
           color: selectedOption ? "var(--text-primary)" : "var(--text-muted)",
         }}
       >
         <span className="truncate flex-1">{selectedOption ? selectedOption.label : placeholder}</span>
         <ChevronDown
-          className={`shrink-0 opacity-60 transition-transform ${isSm ? "w-3.5 h-3.5" : "w-4 h-4"} ${
+          className={`shrink-0 opacity-55 transition-transform ${isSm ? "w-3.5 h-3.5" : "w-3.5 h-3.5"} ${
             open ? "rotate-180" : ""
           }`}
         />
@@ -173,7 +180,7 @@ export const Select: React.FC<SelectProps> = ({
                     triggerRef.current?.focus();
                   }}
                   className={`w-full flex items-center justify-between gap-2 rounded-lg text-left cursor-pointer transition-colors ${
-                    isSm ? "px-2.5 py-1.5 text-xs" : "px-3 py-2 text-sm"
+                    isSm ? "px-2.5 py-1.5 text-xs" : "px-2.5 py-1.5 text-[13px]"
                   }`}
                   style={{
                     backgroundColor: selected

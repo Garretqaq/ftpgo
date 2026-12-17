@@ -124,11 +124,11 @@ export const SettingsView: React.FC = () => {
 
           {activeCategory === "appearance" && (
             <div
-              className="rounded-2xl border divide-y overflow-hidden"
+              className="rounded-xl border divide-y divide-[var(--border-color)] overflow-hidden"
               style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
             >
-              <div className="flex items-center justify-between px-5 py-4 gap-4">
-                <div className="font-medium text-sm">{dict.settingsModal.theme}</div>
+              <div className="flex items-center justify-between px-5 py-3 gap-4">
+                <div className="font-medium text-[13.5px]">{dict.settingsModal.theme}</div>
                 <SegmentedControl
                   size="sm"
                   value={settings.theme}
@@ -140,8 +140,8 @@ export const SettingsView: React.FC = () => {
                   ]}
                 />
               </div>
-              <div className="flex items-center justify-between px-5 py-4 gap-4">
-                <div className="font-medium text-sm">{dict.settingsModal.workspaceLayout}</div>
+              <div className="flex items-center justify-between px-5 py-3 gap-4">
+                <div className="font-medium text-[13.5px]">{dict.settingsModal.workspaceLayout}</div>
                 <SegmentedControl
                   size="sm"
                   value={viewMode}
@@ -158,11 +158,11 @@ export const SettingsView: React.FC = () => {
           {activeCategory === "general" && (
             <>
               <div
-                className="rounded-2xl border divide-y overflow-hidden"
+                className="rounded-xl border divide-y divide-[var(--border-color)] overflow-hidden"
                 style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
               >
-                <div className="flex items-center justify-between px-5 py-4 gap-4">
-                  <div className="font-medium text-sm">{dict.settingsModal.language}</div>
+                <div className="flex items-center justify-between px-5 py-3 gap-4">
+                  <div className="font-medium text-[13.5px]">{dict.settingsModal.language}</div>
                   <SegmentedControl
                     size="sm"
                     value={settings.language}
@@ -173,9 +173,9 @@ export const SettingsView: React.FC = () => {
                     ]}
                   />
                 </div>
-                <div className="flex items-center justify-between px-5 py-4 gap-4">
+                <div className="flex items-center justify-between px-5 py-3 gap-4">
                   <div className="space-y-0.5">
-                    <div className="font-medium text-sm">{dict.settingsModal.showHiddenFiles}</div>
+                    <div className="font-medium text-[13.5px]">{dict.settingsModal.showHiddenFiles}</div>
                     <div className="text-xs" style={{ color: "var(--text-muted)" }}>
                       {dict.settingsModal.showHiddenDesc}
                     </div>
@@ -188,12 +188,12 @@ export const SettingsView: React.FC = () => {
               </div>
 
               <div
-                className="rounded-2xl border overflow-hidden"
+                className="rounded-xl border overflow-hidden"
                 style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
               >
-                <div className="flex items-center justify-between px-5 py-4 gap-4">
-                  <div className="font-medium text-sm">{dict.settingsModal.defaultConflict}</div>
-                  <div className="w-52">
+                <div className="flex items-center justify-between px-5 py-3 gap-4">
+                  <div className="font-medium text-[13.5px]">{dict.settingsModal.defaultConflict}</div>
+                  <div className="w-48">
                     <Select
                       size="md"
                       value={settings.defaultConflictAction}
@@ -217,11 +217,11 @@ export const SettingsView: React.FC = () => {
           {activeCategory === "transfer" && (
             <>
               <div
-                className="rounded-2xl border divide-y overflow-hidden"
+                className="rounded-xl border divide-y divide-[var(--border-color)] overflow-hidden"
                 style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
               >
-                <div className="flex items-center justify-between px-5 py-4 gap-4">
-                  <div className="font-medium text-sm">{dict.settingsModal.maxConcurrency}</div>
+                <div className="flex items-center justify-between px-5 py-3 gap-4">
+                  <div className="font-medium text-[13.5px]">{dict.settingsModal.maxConcurrency}</div>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -230,11 +230,11 @@ export const SettingsView: React.FC = () => {
                           maxConcurrency: Math.max(1, settings.maxConcurrency - 1),
                         })
                       }
-                      className="ftpgo-btn-secondary w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer"
+                      className="ftpgo-btn-secondary w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer"
                     >
                       <Minus className="w-3.5 h-3.5" />
                     </button>
-                    <span className="w-12 text-center font-semibold tabular-nums">
+                    <span className="w-10 text-center text-[13px] font-semibold tabular-nums">
                       {settings.maxConcurrency}
                     </span>
                     <button
@@ -244,15 +244,15 @@ export const SettingsView: React.FC = () => {
                           maxConcurrency: Math.min(8, settings.maxConcurrency + 1),
                         })
                       }
-                      className="ftpgo-btn-secondary w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer"
+                      className="ftpgo-btn-secondary w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between px-5 py-4 gap-4">
-                  <div className="font-medium text-sm">{dict.settingsModal.keepAliveSeconds}</div>
+                <div className="flex items-center justify-between px-5 py-3 gap-4">
+                  <div className="font-medium text-[13.5px]">{dict.settingsModal.keepAliveSeconds}</div>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -261,11 +261,11 @@ export const SettingsView: React.FC = () => {
                           keepAliveSeconds: Math.max(10, settings.keepAliveSeconds - 5),
                         })
                       }
-                      className="ftpgo-btn-secondary w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer"
+                      className="ftpgo-btn-secondary w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer"
                     >
                       <Minus className="w-3.5 h-3.5" />
                     </button>
-                    <span className="w-14 text-center font-semibold tabular-nums">
+                    <span className="w-14 text-center text-[13px] font-semibold tabular-nums">
                       {settings.keepAliveSeconds} s
                     </span>
                     <button
@@ -275,7 +275,7 @@ export const SettingsView: React.FC = () => {
                           keepAliveSeconds: Math.min(300, settings.keepAliveSeconds + 5),
                         })
                       }
-                      className="ftpgo-btn-secondary w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer"
+                      className="ftpgo-btn-secondary w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                     </button>
@@ -284,17 +284,17 @@ export const SettingsView: React.FC = () => {
               </div>
 
               <div
-                className="rounded-2xl border divide-y overflow-hidden"
+                className="rounded-xl border divide-y divide-[var(--border-color)] overflow-hidden"
                 style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
               >
-                <div className="px-5 py-4 space-y-2">
-                  <div className="font-medium text-sm">{dict.settingsModal.externalEditor}</div>
+                <div className="px-5 py-3 space-y-2">
+                  <div className="font-medium text-[13.5px]">{dict.settingsModal.externalEditor}</div>
                   <div className="flex gap-2">
                     <input
                       value={settings.externalEditorPath}
                       onChange={(e) => void patchSettings({ externalEditorPath: e.target.value })}
                       placeholder="/Applications/Visual Studio Code.app"
-                      className="ftpgo-input flex-1 h-[38px] px-3 rounded-lg outline-none text-sm"
+                      className="ftpgo-input flex-1 h-8 px-3 rounded-lg outline-none text-[13px]"
                     />
                     <button
                       type="button"
@@ -310,16 +310,16 @@ export const SettingsView: React.FC = () => {
                           await patchSettings({ externalEditorPath: files[0] });
                         }
                       }}
-                      className="ftpgo-btn-secondary h-[38px] px-4 rounded-lg text-sm shrink-0 cursor-pointer"
+                      className="ftpgo-btn-secondary h-8 px-3.5 rounded-lg text-[13px] shrink-0 cursor-pointer"
                     >
                       {dict.common.browse}
                     </button>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between px-5 py-4 gap-4">
+                <div className="flex items-center justify-between px-5 py-3 gap-4">
                   <div className="space-y-0.5">
-                    <div className="font-medium text-sm">{dict.settingsModal.autoUploadOnSave}</div>
+                    <div className="font-medium text-[13.5px]">{dict.settingsModal.autoUploadOnSave}</div>
                     <div className="text-xs" style={{ color: "var(--text-muted)" }}>
                       {dict.settingsModal.autoUploadDesc}
                     </div>

@@ -189,7 +189,7 @@ export const SiteModal: React.FC = () => {
     }
   };
 
-  const inputCls = "ftpgo-input w-full h-[38px] px-3 rounded-lg outline-none text-sm";
+  const inputCls = "ftpgo-input w-full h-9 px-3 rounded-lg outline-none text-[13.5px]";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-6">
@@ -246,7 +246,7 @@ export const SiteModal: React.FC = () => {
               <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
                 {dict.siteModal.color}
               </span>
-              <div className="flex items-center gap-2.5 h-[38px]">
+              <div className="flex items-center gap-2.5 h-9">
                 <button
                   type="button"
                   onClick={() => setColor("")}
@@ -320,6 +320,7 @@ export const SiteModal: React.FC = () => {
               </span>
               {protocol === "sftp" ? (
                 <Select
+                  size="lg"
                   value={authType}
                   onChange={(val) => setAuthType(val as AuthType)}
                   options={[
@@ -330,6 +331,7 @@ export const SiteModal: React.FC = () => {
                 />
               ) : (
                 <Select
+                  size="lg"
                   value={charset}
                   onChange={(val) => setCharset(val as Charset)}
                   options={[
@@ -400,7 +402,7 @@ export const SiteModal: React.FC = () => {
                     });
                     if (files?.[0]) setPrivateKeyPath(files[0]);
                   }}
-                  className="ftpgo-btn-secondary h-[38px] px-3.5 rounded-lg text-sm shrink-0 cursor-pointer"
+                  className="ftpgo-btn-secondary h-9 px-3.5 rounded-lg text-[13.5px] shrink-0 cursor-pointer"
                 >
                   {dict.common.browse}
                 </button>
@@ -415,6 +417,7 @@ export const SiteModal: React.FC = () => {
                 {dict.siteModal.group}
               </span>
               <Select
+                size="lg"
                 value={groupId}
                 onChange={setGroupId}
                 options={[
@@ -428,6 +431,7 @@ export const SiteModal: React.FC = () => {
                 {dict.siteModal.envTag}
               </span>
               <Select
+                size="lg"
                 value={envTag}
                 onChange={(val) => {
                   setEnvTag(val);
@@ -507,7 +511,7 @@ export const SiteModal: React.FC = () => {
                           const p = await AppService.pickDirectory(dict.siteModal.defaultLocalDir);
                           if (p) setDefaultLocalDir(p);
                         }}
-                        className="ftpgo-btn-secondary h-[38px] px-2.5 rounded-lg cursor-pointer shrink-0 flex items-center justify-center"
+                        className="ftpgo-btn-secondary h-9 px-2.5 rounded-lg cursor-pointer shrink-0 flex items-center justify-center"
                       >
                         <FolderOpen className="w-4 h-4" />
                       </button>

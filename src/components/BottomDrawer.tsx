@@ -216,7 +216,7 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({ fullPage = false, fo
                   <span>{dict.drawer.clearFinished}</span>
                 </button>
               </div>
-              <div className="flex-1 overflow-y-auto divide-y" style={{ borderColor: "var(--border-color)" }}>
+              <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-color)]">
                 {tasks.length === 0 ? (
                   <div className="h-full flex items-center justify-center text-xs" style={{ color: "var(--text-muted)" }}>
                     {dict.drawer.emptyQueue}
