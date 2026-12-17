@@ -16,7 +16,7 @@
 ## 界面预览
 
 <p align="center">
-  <img src="./assets/readme/screenshot-workspace.png" width="100%" alt="FtpGo 深色主题双栏工作区，展示本地与远程文件窗格、目录缓存状态及底部实时传输队列">
+  <img src="./assets/readme/screenshot-workspace-zh.png" width="100%" alt="FtpGo 深色主题双栏工作区，展示本地与远程文件窗格、目录缓存状态及底部实时传输队列">
   <br>
   <em>双栏工作区（本地 ↔ 远程）、目录缓存状态与底部实时传输队列</em>
 </p>
@@ -24,12 +24,12 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./assets/readme/screenshot-sites.png" width="100%" alt="FtpGo 浅色主题站点管理界面，展示分组的 FTP、FTPS 与 SFTP 服务器及环境标签">
+      <img src="./assets/readme/screenshot-sites-zh.png" width="100%" alt="FtpGo 浅色主题站点管理界面，展示分组的 FTP、FTPS 与 SFTP 服务器及环境标签">
       <br>
       <em>多协议站点管理（浅色主题）</em>
     </td>
     <td width="50%" align="center">
-      <img src="./assets/readme/screenshot-editor.png" width="100%" alt="FtpGo 内置 CodeMirror 6 编辑器弹窗，支持远程 YAML 配置文件语法高亮与直接保存">
+      <img src="./assets/readme/screenshot-editor-zh.png" width="100%" alt="FtpGo 内置 CodeMirror 6 编辑器弹窗，支持远程 YAML 配置文件语法高亮与直接保存">
       <br>
       <em>内置 CodeMirror 6 远程代码编辑器</em>
     </td>
