@@ -1,77 +1,77 @@
 <p align="center">
-  <strong>English</strong> | <a href="./README.zh-CN.md">简体中文</a>
+  <strong>简体中文</strong> | <a href="./README.en.md">English</a>
 </p>
 
 <p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="FtpGo — Zero-CGO cross-platform multi-session FTP, FTPS, and SFTP desktop client built with Go (MyGo) and React">
+  <img src="./assets/readme/hero-zh.svg" width="100%" alt="FtpGo — 基于纯 Go (MyGo) 与 React 构建的跨平台多连接 FTP、FTPS 与 SFTP 桌面客户端">
 </p>
 
 <p align="center">
-  Multi-session <strong>FTP</strong>, <strong>FTPS</strong>, and <strong>SFTP</strong> desktop client built with pure Go (<a href="https://mygo.run">MyGo</a>) and React 19.<br>
-  Dual-pane transfers, isolated browse/transfer pools, server-side directory caching, and a built-in CodeMirror 6 editor.
+  基于纯 Go 零 CGO 桌面框架 <a href="https://mygo.run/zh">MyGo</a> 与 React 19 构建的跨平台多连接 <strong>FTP / FTPS / SFTP</strong> 客户端。<br>
+  支持双栏与纯远程单栏切换、浏览与传输通道分离、内存目录缓存以及内置 CodeMirror 6 编辑器。
 </p>
 
 ---
 
-## Screenshots
+## 界面预览
 
 <p align="center">
-  <img src="./assets/readme/screenshot-workspace.png" width="100%" alt="FtpGo dual-pane local and remote workspace in dark theme with live transfer queue progress">
+  <img src="./assets/readme/screenshot-workspace.png" width="100%" alt="FtpGo 深色主题双栏工作区，展示本地与远程文件窗格、目录缓存状态及底部实时传输队列">
   <br>
-  <em>Dual-pane workspace (Local ↔ Remote) with cached directory browsing and live transfer queue</em>
+  <em>双栏工作区（本地 ↔ 远程）、目录缓存状态与底部实时传输队列</em>
 </p>
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./assets/readme/screenshot-sites.png" width="100%" alt="FtpGo site manager in light theme showing grouped FTP, FTPS, and SFTP hosts with environment tags">
+      <img src="./assets/readme/screenshot-sites.png" width="100%" alt="FtpGo 浅色主题站点管理界面，展示分组的 FTP、FTPS 与 SFTP 服务器及环境标签">
       <br>
-      <em>Multi-protocol Site Manager (Light Theme)</em>
+      <em>多协议站点管理（浅色主题）</em>
     </td>
     <td width="50%" align="center">
-      <img src="./assets/readme/screenshot-editor.png" width="100%" alt="FtpGo built-in CodeMirror 6 modal editing a remote YAML deployment file with syntax highlighting">
+      <img src="./assets/readme/screenshot-editor.png" width="100%" alt="FtpGo 内置 CodeMirror 6 编辑器弹窗，支持远程 YAML 配置文件语法高亮与直接保存">
       <br>
-      <em>Built-in CodeMirror 6 Remote Editor</em>
+      <em>内置 CodeMirror 6 远程代码编辑器</em>
     </td>
   </tr>
 </table>
 
 ---
 
-## Why FtpGo
+## 核心特性
 
-Most lightweight file transfer tools freeze directory navigation during large uploads or choke on directories with tens of thousands of entries. FtpGo separates the UI, control sessions, and transfer pools into clean Go services bridged over MyGo's zero-CGO WebView runtime:
+传统文件传输客户端在大文件并发上传时往往会卡住目录浏览，面对数万级文件目录也容易掉帧。FtpGo 将界面、浏览会话与并发传输池解耦，通过 MyGo 零 CGO 桥接协同工作：
 
-- **Protocols & Security** — Supports **FTP**, **FTPS** (explicit & implicit TLS, optional self-signed certificate toggle), and **SFTP** (password, private key + passphrase, `ssh-agent`, and TOFU host key verification). Includes active/passive mode, UTF-8 / GBK filename transcoding, hidden-file listing toggle (`forceListHidden`), and configurable keepalive + auto-reconnect.
-- **Multi-Session Workspace** — Manage multiple servers in independent tabs with environment color tags (`prod`, `staging`, `test`), collapsible site groups, quick search, drag-and-drop file upload from the OS, remote permission editing (`chmod`), and sanitized site import/export. Switch between **Dual Pane** (local ↔ remote) and **Single Pane** (remote-only) anytime.
-- **Smooth Large-Directory Browsing** — Browse sessions run independently from transfer workers and pass through an in-memory `DirCache` (`90s` TTL, up to `16` directories / `500,000` entries) with server-side pagination (`300` entries/page), filtering, and sorting, paired with `@tanstack/react-virtual` in the UI.
-- **Concurrent Transfer Engine** — Per-site connection pools with configurable concurrency (`1–8`, default `3`), pause/resume (`REST`/offset), automatic retry with backoff, and duplicate conflict policies (`ask`, `overwrite`, `skip`, `rename`, `overwrite_newer`, with apply-to-all). Inspect live speed, ETA, and raw FTP/SFTP command logs in the bottom drawer.
-- **Built-in Preview & CodeMirror 6 Editor** — Preview local and remote images (up to `10 MB`) and edit text/code files (up to `2 MB`) directly in-app with syntax highlighting for JSON, YAML, Markdown, HTML/Vue/Svelte, XML/SVG, CSS/SCSS/Less, and JS/TS/JSX/TSX, search & replace, go-to-line, LF/CRLF detection, and pre-save modification time conflict checks.
-- **Native Desktop Integration** — Native app menus, window bounds persistence, quit confirmation when transfers are active, Light / Dark / System themes, and bilingual UI (Chinese & English).
+- **全协议与安全支持** — 支持 **FTP**、**FTPS**（显式 / 隐式 TLS 及自签名证书开关）与 **SFTP**（密码、私钥 + 口令、`ssh-agent` 以及 TOFU 主机指纹校验）。内置主动/被动模式切换、UTF-8 / GBK 文件名转码、强制列出隐藏文件（`forceListHidden`）、心跳保活（默认 `30s`）与断线重连。
+- **多标签工作区与站点管理** — 支持多连接标签页并行操作、环境色点标识（`prod` / `staging` / `test`）、分组目录树与实时搜索、系统文件拖入上传、远程权限修改（`chmod`），以及脱敏的站点配置导入导出。支持在 **双栏（本地 ↔ 远程）** 与 **纯远程单栏** 之间一键切换。
+- **大目录流畅浏览** — 浏览会话与传输连接完全分离；服务端通过内存 `DirCache`（`90s` TTL，最多缓存 `16` 个目录 / `500,000` 条目）提供分页（默认每页 `300` 条）、过滤与排序，前端结合 `@tanstack/react-virtual` 实现流畅虚拟滚动。
+- **并发传输引擎** — 按站点维护独立连接池，可配 `1–8` 并发（默认 `3`），支持暂停/继续/断点续传（`REST` / 偏移读写）、退避重试与取消；支持同名冲突决策（询问 / 覆盖 / 跳过 / 自动重命名 / 仅覆盖较新，并可应用到全部），底部抽屉实时展示速率、剩余时间与原始命令日志。
+- **内置预览与 CodeMirror 6 编辑器** — 支持直接预览本地与远程图片（上限 `10 MB`）和编辑文本/代码文件（上限 `2 MB`），内置 JSON、YAML、Markdown、HTML/Vue/Svelte、XML/SVG、CSS/SCSS/Less、JS/TS/JSX/TSX 语法高亮、查找替换、跳转行、LF/CRLF 识别、字号与缩进偏好，并在保存前检测远程修改时间冲突。
+- **原生桌面细节** — 接入原生应用菜单栏、窗口位置与尺寸记忆、存在活跃传输时退出二次确认、浅色 / 深色 / 跟随系统主题切换，以及中英文双语界面。
 
 ---
 
-## How It Works
+## 架构设计
 
 <p align="center">
-  <img src="./assets/readme/architecture.svg" width="100%" alt="FtpGo architecture showing React WebView UI connected through MyGo typed bindings to separated Browse and Transfer connection pools and atomic JSON storage">
+  <img src="./assets/readme/architecture-zh.svg" width="100%" alt="FtpGo 架构图：React WebView 通过 MyGo 零 CGO 绑定连接分离的浏览通道与独立传输连接池，底层结合内存缓存与本地原子化 JSON 存储">
 </p>
 
-1. **Separated Lanes** — `SessionManager` holds control connections dedicated to directory listing, `stat`, `chmod`, rename, and delete, while `TransferEngine` maintains per-site worker pools so transfers never stall browsing.
-2. **Typed Go ↔ TypeScript Bridge** — Go services (`SiteService`, `SessionService`, `LocalFSService`, `TransferService`, `EditorService`, `AppService`) bind directly to `src/mygo.ts` via `mygo generate`, streaming throttled progress, conflict prompts, host-key verification, and command logs to Zustand stores.
-3. **Atomic Local Storage** — Persistent data is written atomically via temp-file + rename under your OS user config directory (`os.UserConfigDir()/FtpGo`): `sites.json`, `credentials.json`, `known_hosts.json`, and `settings.json`.
+1. **浏览与传输隔离** — `SessionManager` 持有目录浏览控制连接，负责列表、`stat`、`chmod`、重命名与删除；`TransferEngine` 按站点维护独立并发池，大文件传输不会阻塞目录切换。
+2. **类型安全的 Go ↔ TypeScript 通信** — `SiteService`、`SessionService`、`LocalFSService`、`TransferService`、`EditorService`、`AppService` 通过 `mygo generate` 生成 `src/mygo.ts` 绑定，并将限流后的传输进度、冲突询问、主机指纹确认和命令日志实时推送至 Zustand 状态库。
+3. **本地原子化存储** — 配置持久化采用“写临时文件 + `os.Rename` 原子替换”，保存在系统用户配置目录（`os.UserConfigDir()/FtpGo`）下：`sites.json`、`credentials.json`、`known_hosts.json` 与 `settings.json`。
 
 ---
 
-## Quick Start
+## 快速开始
 
-### Prerequisites
+### 环境要求
 
-- **Go 1.27+** (module targets `go 1.27.5`)
-- **Bun** (package manager & frontend build)
-- **MyGo CLI** (`mygo-cli` is included in `devDependencies`; ensure system WebView requirements are met: macOS 13+ WKWebView, Windows WebView2, or Linux GTK 4.14+ / WebKitGTK 6.0)
+- **Go 1.27+**（当前 `go.mod` 指定 `go 1.27.5`）
+- **Bun**（包管理与前端构建）
+- **MyGo 运行环境**（`mygo-cli` 已在 `devDependencies` 中；系统需具备 WebView 运行时：macOS 13+ WKWebView、Windows WebView2 或 Linux GTK 4.14+ / WebKitGTK 6.0）
 
-### Run in Development
+### 启动开发模式
 
 ```bash
 git clone https://github.com/Garretqaq/ftpgo.git
@@ -80,65 +80,65 @@ bun install
 bun run dev
 ```
 
-### Common Commands
+### 常用命令
 
-| Command | Purpose |
+| 命令 | 说明 |
 | --- | --- |
-| `bun run dev` | Start Vite dev server and launch the FtpGo MyGo desktop window |
-| `bun run build` | Type-check, build `dist/`, and bundle the standalone desktop app into `build/` |
-| `bun run generate` | Regenerate TypeScript bindings in `src/mygo.ts` from Go services |
-| `bun run typecheck` | Run TypeScript type checking (`tsc --noEmit`) |
-| `go test ./...` | Run Go unit tests across protocol, session, store, transfer, and service packages |
+| `bun run dev` | 启动 Vite 开发服务并拉起 FtpGo 原生桌面窗口 |
+| `bun run build` | 类型检查、打包 `dist/` 并将独立桌面应用构建至 `build/` |
+| `bun run generate` | 根据 Go Service 重新生成 `src/mygo.ts` 类型绑定 |
+| `bun run typecheck` | 执行 TypeScript 类型检查（`tsc --noEmit`） |
+| `go test ./...` | 运行协议、会话、存储、传输与服务层单元测试 |
 
 ---
 
-## Keyboard Shortcuts
+## 快捷键
 
 <details>
-<summary>Expand full desktop shortcut table (macOS uses <code>Cmd</code>, Windows/Linux use <code>Ctrl</code>)</summary>
+<summary>展开完整桌面快捷键列表（macOS 使用 <code>Cmd</code>，Windows/Linux 使用 <code>Ctrl</code>）</summary>
 
-| Shortcut | Action |
+| 快捷键 | 功能 |
 | --- | --- |
-| `Cmd/Ctrl + T` | Open new connection tab |
-| `Cmd/Ctrl + W` | Close current tab |
-| `Cmd/Ctrl + R` / `F5` | Refresh focused pane |
-| `Cmd/Ctrl + F` | Focus file filter input |
-| `Cmd/Ctrl + L` | Edit current path bar |
-| `Cmd/Ctrl + B` | Toggle sites sidebar |
-| `Cmd/Ctrl + \` | Switch Dual Pane / Single Pane |
-| `Cmd/Ctrl + J` | Toggle bottom transfer & log drawer |
-| `Cmd/Ctrl + ,` | Open settings |
-| `Cmd/Ctrl + Shift + N` | Create new folder in focused pane |
-| `Cmd/Ctrl + A` | Select all items in focused pane |
-| `Tab` | Switch focus between Local and Remote panes (Dual mode) |
-| `Space` | Preview / edit selected file |
-| `F2` / `Enter` (macOS) | Rename selected item |
-| `Delete` / `Cmd + Backspace` (macOS) | Delete selected items |
-| `Backspace` / `Cmd + ↑` / `Alt + ↑` | Navigate to parent directory |
+| `Cmd/Ctrl + T` | 新建连接标签页 |
+| `Cmd/Ctrl + W` | 关闭当前标签页 |
+| `Cmd/Ctrl + R` / `F5` | 刷新当前焦点窗格 |
+| `Cmd/Ctrl + F` | 聚焦文件名过滤框 |
+| `Cmd/Ctrl + L` | 编辑当前路径栏 |
+| `Cmd/Ctrl + B` | 展开 / 收起站点侧边栏 |
+| `Cmd/Ctrl + \` | 切换双栏 / 纯远程单栏 |
+| `Cmd/Ctrl + J` | 展开 / 收起底部传输与日志抽屉 |
+| `Cmd/Ctrl + ,` | 打开设置 |
+| `Cmd/Ctrl + Shift + N` | 在当前焦点窗格新建文件夹 |
+| `Cmd/Ctrl + A` | 全选当前窗格文件 |
+| `Tab` | 在本地与远程窗格之间切换焦点（双栏模式） |
+| `Space` | 预览 / 编辑当前选中文件 |
+| `F2` / `Enter`（macOS） | 重命名选中项 |
+| `Delete` / `Cmd + Backspace`（macOS） | 删除选中项 |
+| `Backspace` / `Cmd + ↑` / `Alt + ↑` | 返回上级目录 |
 
 </details>
 
 ---
 
-## Project Structure & Scope
+## 目录结构与当前边界
 
 ```text
 ftpgo/
-├── main.go                 # MyGo app entry, native menus, file drop & quit guards
-├── mygo.config.ts          # MyGo build & binding configuration
+├── main.go                 # MyGo 入口、原生菜单、文件拖放与退出确认
+├── mygo.config.ts          # MyGo 构建与绑定配置
 ├── internal/
-│   ├── model/              # Shared site, entry, transfer, preview & settings structs
-│   ├── protocol/           # FTP/FTPS (jlaffaye/ftp + GBK) & SFTP (pkg/sftp) clients
-│   ├── session/            # Browse session lifecycle & in-memory DirCache
-│   ├── transfer/           # Per-site concurrent transfer pool, resume & conflict handling
-│   ├── service/            # MyGo-bound Go services & real-time event emitters
-│   └── store/              # Atomic JSON persistence & sanitized site import/export
-├── src/                    # React 19 + Tailwind CSS + Zustand + CodeMirror 6 UI
-├── assets/readme/          # Project-native SVG assets for README
-└── docs/DESIGN.md          # Original architecture & UI design specification
+│   ├── model/              # 站点、目录条目、传输任务、预览与设置模型
+│   ├── protocol/           # FTP/FTPS (jlaffaye/ftp + GBK) 与 SFTP (pkg/sftp) 客户端
+│   ├── session/            # 浏览会话生命周期与内存目录缓存 DirCache
+│   ├── transfer/           # 按站点并发传输连接池、断点续传与冲突策略引擎
+│   ├── service/            # MyGo 绑定服务层与实时事件推送
+│   └── store/              # 原子化 JSON 存储与脱敏站点导入导出
+├── src/                    # React 19 + Tailwind CSS + Zustand + CodeMirror 6 前端
+├── assets/readme/          # README 专用原生 SVG 视觉素材
+└── docs/DESIGN.md          # 初始架构与界面设计文档
 ```
 
-### Current Scope & Notes
+### 当前边界说明
 
-- **Supported protocols**: FTP, FTPS (explicit/implicit), and SFTP. Object storage (S3/OSS/WebDAV), HTTP/SOCKS5 proxies, SSH jump hosts, directory sync diffing, and background tray mode are not included yet.
-- **Credential storage**: Passwords and passphrases are stored locally in `credentials.json` inside the user config directory and automatically stripped when exporting site configs.
+- **协议与网络范围**：当前专注于 FTP、FTPS（显式/隐式）与 SFTP；暂不支持对象存储（S3/OSS/WebDAV）、SOCKS5/HTTP 代理、SSH 跳板机、目录差异同步以及系统托盘驻留模式。
+- **凭据保存方式**：站点密码与私钥口令本地保存在用户配置目录下的独立 `credentials.json` 文件中，导出站点配置时会自动移除敏感凭据字段。
