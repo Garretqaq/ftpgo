@@ -1,16 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  Archive,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ChevronRight,
   Copy,
   Download,
   Edit3,
   Eye,
   EyeOff,
   File,
+  FileCode2,
+  FileImage,
   FilePlus,
   Folder,
   FolderOpen,
@@ -21,6 +25,7 @@ import {
   Search,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import {
   EditorService,
@@ -46,6 +51,23 @@ import { ConnectionTab, SortField, useTabsStore } from "../stores/useTabsStore";
 interface FilePaneProps {
   tab: ConnectionTab;
   side: "local" | "remote";
+}
+
+function renderEntryIcon(entry: Entry) {
+  if (entry.isDir) {
+    return <Folder className="w-4 h-4 shrink-0" style={{ color: "var(--folder)" }} />;
+  }
+  const lower = entry.name.toLowerCase();
+  if (/\.(png|jpe?g|gif|webp|svg|ico)$/.test(lower)) {
+    return <FileImage className="w-4 h-4 shrink-0" style={{ color: "var(--upload)" }} />;
+  }
+  if (/\.(zip|tar|gz|tgz|rar|7z|bz2)$/.test(lower)) {
+    return <Archive className="w-4 h-4 shrink-0" style={{ color: "var(--warning)" }} />;
+  }
+  if (/\.(ts|tsx|js|jsx|go|py|rs|java|json|ya?ml|toml|xml|html|css|sh|conf|env|md|sql)$/.test(lower)) {
+    return <FileCode2 className="w-4 h-4 shrink-0" style={{ color: "var(--primary)" }} />;
+  }
+  return <File className="w-4 h-4 shrink-0 opacity-60" />;
 }
 
 export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
@@ -92,7 +114,6 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
     setPathDraft(pane.path);
   }, [pane.path]);
 
-  // Listen to global custom events triggered by keyboard shortcuts for this focused pane
   useEffect(() => {
     const onShortcut = (ev: Event) => {
       const detail = (ev as CustomEvent<{ action: string; side?: string }>).detail;
@@ -151,7 +172,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
   const virtualizer = useVirtualizer({
     count: visibleEntries.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 30,
+    estimateSize: () => 34,
     overscan: 12,
   });
 
@@ -339,18 +360,22 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
       style={{
         backgroundColor: "var(--bg-surface)",
         borderColor: "var(--border-color)",
-        outline: isFocused ? "1px solid rgba(37,123,255,0.28)" : "none",
-        outlineOffset: "-1px",
       }}
     >
+      {/* Top Focus Accent Bar */}
+      <div
+        className="h-[2px] w-full transition-colors"
+        style={{ backgroundColor: isFocused ? "var(--primary)" : "transparent" }}
+      />
+
       {/* Pane Header + Toolbar */}
       <div
-        className="flex items-center justify-between px-2.5 py-1.5 border-b gap-2"
-        style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
+        className="flex items-center justify-between px-3 py-2 border-b gap-2"
+        style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
       >
-        <div className="flex items-center gap-1.5 text-xs font-semibold">
+        <div className="flex items-center gap-2 text-xs font-semibold min-w-0">
           <span
-            className="w-2 h-2 rounded-full"
+            className="w-2 h-2 rounded-full shrink-0"
             style={{
               backgroundColor: isRemote
                 ? tab.status === "connected"
@@ -359,19 +384,22 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                 : "var(--navy)",
             }}
           />
-          <span>
+          <span
+            className="truncate"
+            style={{ color: isFocused ? "var(--text-primary)" : "var(--text-secondary)" }}
+          >
             {isRemote
               ? `${dict.pane.remoteTitle}${tab.siteSnapshot ? ` · ${tab.title}` : ""}`
               : dict.pane.localTitle}
           </span>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5 shrink-0">
           <button
             onClick={() => void goBack(tab.id, side)}
             disabled={pane.historyIdx <= 0}
             title={dict.pane.back}
-            className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-35 cursor-pointer"
+            className="p-1.5 rounded-md hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-30 cursor-pointer transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
           </button>
@@ -379,7 +407,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
             onClick={() => void goForward(tab.id, side)}
             disabled={pane.historyIdx >= pane.history.length - 1}
             title={dict.pane.forward}
-            className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-35 cursor-pointer"
+            className="p-1.5 rounded-md hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-30 cursor-pointer transition-colors"
           >
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
@@ -389,7 +417,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
             }
             disabled={remoteDisconnected}
             title={dict.pane.up}
-            className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-35 cursor-pointer"
+            className="p-1.5 rounded-md hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-30 cursor-pointer transition-colors"
           >
             <ArrowUp className="w-3.5 h-3.5" />
           </button>
@@ -397,11 +425,11 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
             onClick={() => void refreshPane(tab.id, side)}
             disabled={remoteDisconnected}
             title={dict.common.refresh}
-            className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-35 cursor-pointer"
+            className="p-1.5 rounded-md hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-30 cursor-pointer transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${pane.loading ? "animate-spin" : ""}`} />
           </button>
-          <div className="w-px h-3.5 mx-0.5" style={{ backgroundColor: "var(--border-color)" }} />
+          <div className="w-px h-4 mx-1" style={{ backgroundColor: "var(--border-color)" }} />
           <button
             onClick={() => {
               setCreatingKind("folder");
@@ -409,7 +437,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
             }}
             disabled={remoteDisconnected}
             title={dict.pane.newFolder}
-            className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-35 cursor-pointer"
+            className="p-1.5 rounded-md hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-30 cursor-pointer transition-colors"
           >
             <FolderPlus className="w-3.5 h-3.5" />
           </button>
@@ -420,15 +448,18 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
             }}
             disabled={remoteDisconnected}
             title={dict.pane.newFile}
-            className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-35 cursor-pointer"
+            className="p-1.5 rounded-md hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-30 cursor-pointer transition-colors"
           >
             <FilePlus className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={() => updatePane(tab.id, side, { showHidden: !pane.showHidden })}
             title={dict.pane.showHidden}
-            className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-            style={{ color: pane.showHidden ? "var(--primary)" : "inherit" }}
+            className="p-1.5 rounded-md hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer transition-colors"
+            style={{
+              backgroundColor: pane.showHidden ? "var(--bg-selected)" : "transparent",
+              color: pane.showHidden ? "var(--primary)" : "inherit",
+            }}
           >
             {pane.showHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
           </button>
@@ -437,8 +468,8 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
 
       {/* Breadcrumb / Editable Path + Filter */}
       <div
-        className="flex items-center gap-2 px-2.5 py-1.5 border-b text-xs"
-        style={{ borderColor: "var(--border-color)" }}
+        className="flex items-center gap-2 px-3 py-2 border-b text-xs"
+        style={{ backgroundColor: "var(--bg-sidebar)", borderColor: "var(--border-color)" }}
       >
         <div
           onClick={() => {
@@ -448,8 +479,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
               setTimeout(() => pathInputRef.current?.focus(), 0);
             }
           }}
-          className="flex-1 flex items-center gap-1 px-2 py-1 rounded border min-w-0 overflow-x-auto no-scrollbar cursor-text"
-          style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-color)" }}
+          className="ftpgo-input flex-1 flex items-center gap-0.5 px-2.5 h-7 rounded-lg min-w-0 overflow-x-auto no-scrollbar cursor-text"
         >
           {editingPath ? (
             <form
@@ -472,29 +502,33 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
               />
             </form>
           ) : (
-            segments.map((seg, i) => (
-              <React.Fragment key={seg.fullPath}>
-                {i > 0 && seg.label !== "/" && <span className="opacity-40">/</span>}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void navigateTo(seg.fullPath);
-                  }}
-                  className="px-1 rounded hover:bg-black/5 dark:hover:bg-white/10 shrink-0 cursor-pointer font-mono"
-                >
-                  {seg.label}
-                </button>
-              </React.Fragment>
-            ))
+            segments.map((seg, i) => {
+              const isLast = i === segments.length - 1;
+              return (
+                <React.Fragment key={seg.fullPath}>
+                  {i > 0 && seg.label !== "/" && (
+                    <ChevronRight className="w-3 h-3 opacity-35 shrink-0" />
+                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void navigateTo(seg.fullPath);
+                    }}
+                    className={`px-1.5 py-0.5 rounded-md hover:bg-black/5 dark:hover:bg-white/10 shrink-0 cursor-pointer font-mono text-[11.5px] transition-colors ${
+                      isLast ? "font-semibold text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {seg.label}
+                  </button>
+                </React.Fragment>
+              );
+            })
           )}
         </div>
 
-        <div
-          className="flex items-center gap-1 px-2 py-1 rounded border w-36 shrink-0"
-          style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-color)" }}
-        >
-          <Search className="w-3 h-3 opacity-50 shrink-0" />
+        <div className="ftpgo-input flex items-center gap-1.5 px-2.5 h-7 rounded-lg w-40 shrink-0">
+          <Search className="w-3 h-3 opacity-45 shrink-0" />
           <input
             ref={filterInputRef}
             value={pane.filter}
@@ -502,6 +536,15 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
             placeholder={dict.pane.filterPlaceholder}
             className="w-full bg-transparent outline-none text-xs"
           />
+          {pane.filter && (
+            <button
+              type="button"
+              onClick={() => updatePane(tab.id, side, { filter: "" })}
+              className="opacity-50 hover:opacity-100 cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -509,10 +552,10 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
       {creatingKind && (
         <form
           onSubmit={handleSubmitCreate}
-          className="flex items-center gap-2 px-3 py-1.5 border-b text-xs"
+          className="flex items-center gap-2 px-3 py-2 border-b text-xs"
           style={{ backgroundColor: "var(--bg-selected)", borderColor: "var(--border-color)" }}
         >
-          <span>
+          <span className="font-medium">
             {creatingKind === "folder" ? dict.pane.newFolder : dict.pane.newFile}:
           </span>
           <input
@@ -525,20 +568,15 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
             onKeyDown={(e) => {
               if (e.key === "Escape") setCreatingKind(null);
             }}
-            className="flex-1 px-2 py-0.5 rounded border outline-none"
-            style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
+            className="ftpgo-input flex-1 h-7 px-2.5 rounded-md outline-none"
           />
-          <button
-            type="submit"
-            className="px-2.5 py-0.5 rounded text-white cursor-pointer"
-            style={{ backgroundColor: "var(--primary)" }}
-          >
+          <button type="submit" className="ftpgo-btn-primary px-3 h-7 rounded-md font-medium cursor-pointer">
             {dict.common.create}
           </button>
           <button
             type="button"
             onClick={() => setCreatingKind(null)}
-            className="px-2 py-0.5 rounded cursor-pointer opacity-75"
+            className="ftpgo-btn-secondary px-2.5 h-7 rounded-md cursor-pointer"
           >
             {dict.common.cancel}
           </button>
@@ -547,16 +585,16 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
 
       {/* Table Header */}
       <div
-        className="flex items-center px-3 h-7 border-b text-[11px] font-semibold shrink-0"
+        className="flex items-center px-3.5 h-8 border-b text-[11px] font-semibold uppercase tracking-wider shrink-0"
         style={{
-          backgroundColor: "var(--bg-subtle)",
+          backgroundColor: "var(--bg-surface)",
           borderColor: "var(--border-color)",
-          color: "var(--text-secondary)",
+          color: "var(--text-muted)",
         }}
       >
         <button
           onClick={() => handleSort("name")}
-          className="flex-1 flex items-center gap-1 text-left cursor-pointer"
+          className="flex-1 flex items-center gap-1 text-left cursor-pointer hover:text-[var(--text-primary)]"
         >
           <span>{dict.pane.colName}</span>
           {pane.sortField === "name" &&
@@ -564,21 +602,21 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
         </button>
         <button
           onClick={() => handleSort("size")}
-          className="w-20 flex items-center justify-end gap-1 cursor-pointer"
+          className="w-20 flex items-center justify-end gap-1 cursor-pointer hover:text-[var(--text-primary)]"
         >
           <span>{dict.pane.colSize}</span>
         </button>
         {isRemote && (
           <button
             onClick={() => handleSort("mode")}
-            className="w-16 flex items-center justify-center gap-1 cursor-pointer"
+            className="w-16 flex items-center justify-center gap-1 cursor-pointer hover:text-[var(--text-primary)]"
           >
             <span>{dict.pane.colMode}</span>
           </button>
         )}
         <button
           onClick={() => handleSort("modTime")}
-          className="w-36 flex items-center justify-end gap-1 cursor-pointer"
+          className="w-36 flex items-center justify-end gap-1 cursor-pointer hover:text-[var(--text-primary)]"
         >
           <span>{dict.pane.colModified}</span>
         </button>
@@ -586,25 +624,26 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
 
       {/* Body */}
       {remoteDisconnected ? (
-        <div className="flex-1 flex flex-col items-center justify-center gap-2 p-6 text-xs" style={{ color: "var(--text-muted)" }}>
+        <div
+          className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-xs"
+          style={{ color: "var(--text-muted)" }}
+        >
           <div>{tab.statusMsg || dict.pane.notConnected}</div>
           {tab.siteSnapshot && (
             <button
               onClick={() => void reconnectTab(tab.id)}
-              className="px-3 py-1.5 rounded-md text-white font-medium cursor-pointer"
-              style={{ backgroundColor: "var(--primary)" }}
+              className="ftpgo-btn-primary px-4 h-8 rounded-lg font-medium cursor-pointer"
             >
               {dict.pane.reconnectBtn}
             </button>
           )}
         </div>
       ) : pane.error ? (
-        <div className="flex-1 flex flex-col items-center justify-center gap-2 p-6 text-xs text-red-500">
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-xs text-red-500">
           <div>{pane.error}</div>
           <button
             onClick={() => void refreshPane(tab.id, side)}
-            className="px-3 py-1 rounded border cursor-pointer"
-            style={{ borderColor: "var(--border-color)", color: "var(--text-primary)" }}
+            className="ftpgo-btn-secondary px-3.5 h-8 rounded-lg cursor-pointer"
           >
             {dict.common.refresh}
           </button>
@@ -655,24 +694,19 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                       }
                       setContextMenu({ x: e.clientX, y: e.clientY, entry });
                     }}
-                    className="absolute top-0 left-0 w-full flex items-center px-3 h-[30px] text-xs cursor-default border-b border-transparent"
+                    className="group absolute top-0 left-0 w-full flex items-center px-3.5 h-[34px] text-[12.5px] cursor-default transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.035]"
                     style={{
                       transform: `translateY(${vRow.start}px)`,
                       backgroundColor: isDropFolder
                         ? "rgba(37,123,255,0.22)"
                         : selected
                         ? "var(--bg-selected)"
-                        : vRow.index % 2 === 1
-                        ? "rgba(148,163,184,0.035)"
                         : "transparent",
+                      boxShadow: selected ? "inset 2.5px 0 0 var(--primary)" : "none",
                     }}
                   >
-                    <div className="flex-1 flex items-center gap-2 min-w-0 pr-2">
-                      {entry.isDir ? (
-                        <Folder className="w-4 h-4 shrink-0" style={{ color: "var(--folder)" }} />
-                      ) : (
-                        <File className="w-4 h-4 shrink-0 opacity-65" />
-                      )}
+                    <div className="flex-1 flex items-center gap-2.5 min-w-0 pr-2">
+                      {renderEntryIcon(entry)}
                       {renamingPath === entry.path ? (
                         <input
                           autoFocus
@@ -684,17 +718,47 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                             if (e.key === "Escape") setRenamingPath("");
                           }}
                           onClick={(e) => e.stopPropagation()}
-                          className="flex-1 px-1.5 py-0.5 rounded border outline-none"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--primary)",
-                          }}
+                          className="ftpgo-input flex-1 h-6 px-2 rounded-md outline-none text-xs"
                         />
                       ) : (
-                        <span className="truncate">{entry.name}</span>
+                        <span className="truncate flex-1">{entry.name}</span>
+                      )}
+
+                      {/* Hover Quick Actions */}
+                      {!renamingPath && tab.sessionId && (
+                        <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity shrink-0">
+                          {isRemote && !entry.isDir && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPreviewTarget({ sessionId: tab.sessionId, remotePath: entry.path });
+                              }}
+                              title={dict.pane.previewEdit}
+                              className="p-1 rounded hover:bg-black/8 dark:hover:bg-white/10 cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5 opacity-75" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void triggerTransfer([entry.path], isRemote ? "download" : "upload");
+                            }}
+                            title={isRemote ? dict.pane.download : dict.pane.upload}
+                            className="p-1 rounded hover:bg-black/8 dark:hover:bg-white/10 cursor-pointer"
+                          >
+                            {isRemote ? (
+                              <Download className="w-3.5 h-3.5" style={{ color: "var(--download)" }} />
+                            ) : (
+                              <Upload className="w-3.5 h-3.5" style={{ color: "var(--upload)" }} />
+                            )}
+                          </button>
+                        </div>
                       )}
                     </div>
-                    <div className="w-20 text-right tabular-nums text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                    <div className="w-20 text-right tabular-nums text-[11.5px]" style={{ color: "var(--text-secondary)" }}>
                       {entry.isDir ? "--" : formatBytes(entry.size)}
                     </div>
                     {isRemote && (
@@ -702,7 +766,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                         {entry.mode || "--"}
                       </div>
                     )}
-                    <div className="w-36 text-right tabular-nums text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                    <div className="w-36 text-right tabular-nums text-[11.5px]" style={{ color: "var(--text-secondary)" }}>
                       {formatDateTime(entry.modTime)}
                     </div>
                   </div>
@@ -716,7 +780,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
       {/* Drop Overlay */}
       {dropActive && (
         <div
-          className="pointer-events-none absolute inset-2 rounded-lg border-2 border-dashed flex items-center justify-center text-xs font-semibold"
+          className="pointer-events-none absolute inset-2.5 rounded-xl border-2 border-dashed flex items-center justify-center text-sm font-semibold backdrop-blur-[1px]"
           style={{
             borderColor: "var(--primary)",
             backgroundColor: "rgba(37, 123, 255, 0.08)",
@@ -738,11 +802,11 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
           }}
         >
           <div
-            className="fixed py-1 rounded-md shadow-xl border min-w-[180px] text-xs"
+            className="ftpgo-menu-enter fixed p-1 rounded-xl border min-w-[190px] text-xs"
             style={{
-              left: Math.min(contextMenu.x, window.innerWidth - 200),
-              top: Math.min(contextMenu.y, window.innerHeight - 280),
-              backgroundColor: "var(--bg-surface)",
+              left: Math.min(contextMenu.x, window.innerWidth - 210),
+              top: Math.min(contextMenu.y, window.innerHeight - 300),
+              backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-color)",
             }}
           >
@@ -755,7 +819,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                       void triggerTransfer(paths, "download");
                       setContextMenu(null);
                     }}
-                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer font-medium"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer font-medium"
                   >
                     <Download className="w-3.5 h-3.5" style={{ color: "var(--download)" }} />
                     <span>{dict.pane.download}</span>
@@ -768,7 +832,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                       void triggerTransfer(paths, "upload");
                       setContextMenu(null);
                     }}
-                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-40 cursor-pointer font-medium"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-40 cursor-pointer font-medium"
                   >
                     <Upload className="w-3.5 h-3.5" style={{ color: "var(--upload)" }} />
                     <span>{dict.pane.upload}</span>
@@ -782,7 +846,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                         setPreviewTarget({ sessionId: tab.sessionId, remotePath: contextMenu.entry!.path });
                         setContextMenu(null);
                       }}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                     >
                       <Eye className="w-3.5 h-3.5" />
                       <span>{dict.pane.previewEdit}</span>
@@ -797,7 +861,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                           addToast("error", formatErrorMessage(err, settings.language));
                         }
                       }}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                       <span>{dict.pane.externalEdit}</span>
@@ -812,7 +876,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                         void LocalFSService.openInOS(contextMenu.entry!.path);
                         setContextMenu(null);
                       }}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                     >
                       <FolderOpen className="w-3.5 h-3.5" />
                       <span>{dict.pane.openLocal}</span>
@@ -822,7 +886,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                         void LocalFSService.revealInFileManager(contextMenu.entry!.path);
                         setContextMenu(null);
                       }}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                     >
                       <Folder className="w-3.5 h-3.5" />
                       <span>{dict.pane.revealLocal}</span>
@@ -838,7 +902,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                     setRenameDraft(contextMenu.entry!.name);
                     setContextMenu(null);
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                 >
                   <Pencil className="w-3.5 h-3.5" />
                   <span>{dict.common.rename}</span>
@@ -855,7 +919,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                       });
                       setContextMenu(null);
                     }}
-                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                   >
                     <Lock className="w-3.5 h-3.5" />
                     <span>{dict.pane.chmod}</span>
@@ -867,7 +931,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                     void handleCopy(contextMenu.entry!.path);
                     setContextMenu(null);
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5" />
                   <span>{dict.pane.copyPath}</span>
@@ -886,7 +950,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                       void handleCopy(url);
                       setContextMenu(null);
                     }}
-                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                   >
                     <Copy className="w-3.5 h-3.5" />
                     <span>{dict.pane.copyUrl}</span>
@@ -906,7 +970,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                     });
                     setContextMenu(null);
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>{dict.common.delete}</span>
@@ -922,7 +986,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                     setCreateName("");
                     setContextMenu(null);
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                 >
                   <FolderPlus className="w-3.5 h-3.5" />
                   <span>{dict.pane.newFolder}</span>
@@ -933,7 +997,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                     setCreateName("");
                     setContextMenu(null);
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                 >
                   <FilePlus className="w-3.5 h-3.5" />
                   <span>{dict.pane.newFile}</span>
@@ -943,7 +1007,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                     void refreshPane(tab.id, side);
                     setContextMenu(null);
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>{dict.common.refresh}</span>

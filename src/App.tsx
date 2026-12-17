@@ -6,6 +6,7 @@ import { applyDomTheme, useAppStore } from "./stores/useAppStore";
 import { useTabsStore } from "./stores/useTabsStore";
 import { useTransferStore } from "./stores/useTransferStore";
 import { useShortcuts } from "./hooks/useShortcuts";
+import { isMacOS } from "./utils/format";
 import { TopBar } from "./components/TopBar";
 import { Sidebar } from "./components/Sidebar";
 import { FilePane } from "./components/FilePane";
@@ -227,54 +228,83 @@ export const App: React.FC = () => {
 
         <main className="flex-1 flex min-w-0 min-h-0 overflow-hidden">
           {showWelcome ? (
-            <div className="flex-1 flex items-center justify-center p-8">
+            <div className="flex-1 flex items-center justify-center p-8 relative overflow-hidden">
               <div
-                className="max-w-xl w-full rounded-2xl border p-10 text-center space-y-6 shadow-sm"
-                style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background:
+                    "radial-gradient(520px 320px at 50% 42%, rgba(37, 123, 255, 0.08), transparent 72%)",
+                }}
+              />
+              <div
+                className="relative max-w-xl w-full rounded-2xl border p-10 text-center space-y-6"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-color)",
+                  boxShadow: "var(--shadow-popover)",
+                }}
               >
-                <img
-                  src="/icon.png"
-                  alt="FtpGo"
-                  className="mx-auto w-20 h-20 rounded-2xl object-cover shadow-md"
-                />
+                <div className="relative mx-auto w-20 h-20">
+                  <img
+                    src="/icon.png"
+                    alt="FtpGo"
+                    className="w-20 h-20 rounded-2xl object-cover shadow-md"
+                  />
+                </div>
                 <div className="space-y-2">
-                  <h1 className="text-xl font-bold">{dict.welcome.title}</h1>
-                  <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+                  <h1 className="text-xl font-semibold tracking-tight">{dict.welcome.title}</h1>
+                  <p className="text-sm leading-relaxed" style={{ color: "var(--text-secondary)" }}>
                     {dict.welcome.subtitle}
                   </p>
                 </div>
-                <div className="flex items-center justify-center gap-3 text-sm">
+                <div className="flex flex-wrap items-center justify-center gap-3 text-sm">
                   <button
                     onClick={() => openSiteModal(null)}
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-white font-medium cursor-pointer"
-                    style={{ backgroundColor: "var(--primary)" }}
+                    className="ftpgo-btn-primary flex items-center gap-2 px-5 h-10 rounded-xl font-medium cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
                     <span>{dict.welcome.newSiteBtn}</span>
                   </button>
                   <button
-                    onClick={() => void handleImportWelcome()}
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-lg border cursor-pointer"
-                    style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>{dict.welcome.importBtn}</span>
-                  </button>
-                  <button
                     onClick={() => setQuickConnectOpen(true)}
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-lg border cursor-pointer"
-                    style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
+                    className="ftpgo-btn-secondary flex items-center gap-2 px-4 h-10 rounded-xl font-medium cursor-pointer"
                   >
                     <Zap className="w-4 h-4" />
                     <span>{dict.topBar.quickConnect}</span>
                   </button>
+                  <button
+                    onClick={() => void handleImportWelcome()}
+                    className="ftpgo-btn-secondary flex items-center gap-2 px-4 h-10 rounded-xl font-medium cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>{dict.welcome.importBtn}</span>
+                  </button>
                 </div>
                 <div
-                  className="flex items-center justify-center gap-1.5 text-xs pt-2"
-                  style={{ color: "var(--text-muted)" }}
+                  className="pt-4 border-t flex flex-col items-center gap-3 text-xs"
+                  style={{ borderColor: "var(--border-color)", color: "var(--text-muted)" }}
                 >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{dict.welcome.tipDrag}</span>
+                  <div className="flex items-center gap-1.5">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{dict.welcome.tipDrag}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-4 text-[11px]">
+                    <span className="flex items-center gap-1">
+                      <kbd className="ftpgo-kbd">{isMacOS ? "⌘" : "Ctrl"}</kbd>
+                      <kbd className="ftpgo-kbd">T</kbd>
+                      <span>{dict.topBar.newTab}</span>
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <kbd className="ftpgo-kbd">{isMacOS ? "⌘" : "Ctrl"}</kbd>
+                      <kbd className="ftpgo-kbd">B</kbd>
+                      <span>{dict.topBar.toggleSidebar}</span>
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <kbd className="ftpgo-kbd">{isMacOS ? "⌘" : "Ctrl"}</kbd>
+                      <kbd className="ftpgo-kbd">\</kbd>
+                      <span>{dict.topBar.dualPane}</span>
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>

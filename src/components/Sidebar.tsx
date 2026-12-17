@@ -141,6 +141,24 @@ export const Sidebar: React.FC = () => {
     }
   };
 
+  const renderProtocolBadge = (proto: string) => {
+    const upper = proto.toUpperCase();
+    const badgeStyle =
+      proto === "sftp"
+        ? { backgroundColor: "rgba(37,123,255,0.12)", color: "var(--primary)" }
+        : proto === "ftps"
+        ? { backgroundColor: "rgba(217,119,6,0.13)", color: "var(--warning)" }
+        : { backgroundColor: "var(--bg-subtle)", color: "var(--text-secondary)" };
+    return (
+      <span
+        className="px-1.5 py-0.2 rounded font-mono text-[10px] font-semibold tracking-tight shrink-0"
+        style={badgeStyle}
+      >
+        {upper}
+      </span>
+    );
+  };
+
   const renderSiteItem = (site: SiteConfig, keyPrefix = "g") => (
     <div
       key={`${keyPrefix}-${site.id}`}
@@ -149,24 +167,29 @@ export const Sidebar: React.FC = () => {
         e.preventDefault();
         setSiteMenu({ site, x: e.clientX, y: e.clientY });
       }}
-      className="group flex items-center gap-2 px-2 py-1.5 rounded-md cursor-pointer text-xs transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+      className="group flex items-center gap-2.5 px-2.5 py-2 rounded-lg cursor-pointer text-xs transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.05]"
     >
-      <span
-        className="w-2 h-2 rounded-full shrink-0"
-        style={{ backgroundColor: site.color || "var(--primary)" }}
-      />
-      <Server className="w-3.5 h-3.5 shrink-0 opacity-70" />
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-1">
-          <span className="truncate font-medium">{site.name}</span>
+      <div className="relative shrink-0">
+        <Server className="w-4 h-4 opacity-70" />
+        <span
+          className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-[var(--bg-sidebar)]"
+          style={{ backgroundColor: site.color || "var(--primary)" }}
+        />
+      </div>
+      <div className="flex-1 min-w-0 space-y-0.5">
+        <div className="flex items-center gap-1.5">
+          <span className="truncate font-medium text-[12.5px]">{site.name}</span>
           {site.envTag === "prod" && (
             <span className="px-1 rounded text-[9px] font-bold bg-red-500/15 text-red-600 dark:text-red-400">
               PROD
             </span>
           )}
         </div>
-        <div className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
-          {site.protocol.toUpperCase()} · {site.host}:{site.port}
+        <div className="flex items-center gap-1.5 text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
+          {renderProtocolBadge(site.protocol)}
+          <span className="truncate">
+            {site.host}:{site.port}
+          </span>
         </div>
       </div>
       <button
@@ -174,8 +197,7 @@ export const Sidebar: React.FC = () => {
           e.stopPropagation();
           void connectSiteInTab(site, {}, true);
         }}
-        className="opacity-0 group-hover:opacity-100 px-1.5 py-0.5 rounded text-[11px] font-medium text-white cursor-pointer"
-        style={{ backgroundColor: "var(--primary)" }}
+        className="ftpgo-btn-primary opacity-0 group-hover:opacity-100 px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer"
       >
         Go
       </button>
@@ -190,31 +212,35 @@ export const Sidebar: React.FC = () => {
     <aside
       className="w-72 shrink-0 flex flex-col border-r h-full"
       style={{
-        backgroundColor: "var(--bg-surface)",
+        backgroundColor: "var(--bg-sidebar)",
         borderColor: "var(--border-color)",
       }}
     >
       {/* Header */}
-      <div className="flex items-center justify-between px-3 py-2 border-b" style={{ borderColor: "var(--border-color)" }}>
-        <span className="font-semibold text-xs uppercase tracking-wider" style={{ color: "var(--text-secondary)" }}>
+      <div
+        className="flex items-center justify-between px-3.5 py-2.5 border-b"
+        style={{ borderColor: "var(--border-color)" }}
+      >
+        <span
+          className="font-semibold text-[11px] uppercase tracking-wider"
+          style={{ color: "var(--text-secondary)" }}
+        >
           {dict.sidebar.title}
         </span>
         <button
           onClick={() => setCreatingGroup(!creatingGroup)}
           title={dict.sidebar.newGroup}
-          className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+          className="p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+          style={{ color: "var(--text-secondary)" }}
         >
           <FolderPlus className="w-3.5 h-3.5" />
         </button>
       </div>
 
       {/* Search */}
-      <div className="p-2 border-b" style={{ borderColor: "var(--border-color)" }}>
-        <div
-          className="flex items-center gap-1.5 px-2 py-1 rounded-md border"
-          style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
-        >
-          <Search className="w-3.5 h-3.5 opacity-60 shrink-0" />
+      <div className="p-2.5 border-b space-y-2" style={{ borderColor: "var(--border-color)" }}>
+        <div className="ftpgo-input flex items-center gap-2 px-2.5 h-8 rounded-lg">
+          <Search className="w-3.5 h-3.5 opacity-55 shrink-0" />
           <input
             value={siteSearch}
             onChange={(e) => setSiteSearch(e.target.value)}
@@ -223,19 +249,17 @@ export const Sidebar: React.FC = () => {
           />
         </div>
         {creatingGroup && (
-          <form onSubmit={handleCreateGroup} className="flex gap-1 mt-2">
+          <form onSubmit={handleCreateGroup} className="flex gap-1.5">
             <input
               autoFocus
               value={groupName}
               onChange={(e) => setGroupName(e.target.value)}
               placeholder={dict.sidebar.groupNamePrompt}
-              className="flex-1 px-2 py-1 text-xs rounded border outline-none"
-              style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
+              className="ftpgo-input flex-1 h-7 px-2.5 text-xs rounded-md outline-none"
             />
             <button
               type="submit"
-              className="px-2 py-1 text-xs rounded text-white cursor-pointer"
-              style={{ backgroundColor: "var(--primary)" }}
+              className="ftpgo-btn-primary px-2.5 h-7 text-xs rounded-md font-medium cursor-pointer"
             >
               {dict.common.create}
             </button>
@@ -244,10 +268,13 @@ export const Sidebar: React.FC = () => {
       </div>
 
       {/* Tree */}
-      <div className="flex-1 overflow-y-auto p-2 space-y-2">
+      <div className="flex-1 overflow-y-auto p-2 space-y-3">
         {recentSites.length > 0 && (
           <div>
-            <div className="flex items-center gap-1.5 px-1.5 py-1 text-[11px] font-semibold" style={{ color: "var(--text-muted)" }}>
+            <div
+              className="flex items-center gap-1.5 px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider"
+              style={{ color: "var(--text-muted)" }}
+            >
               <Clock className="w-3 h-3" />
               <span>{dict.sidebar.recent}</span>
             </div>
@@ -262,14 +289,18 @@ export const Sidebar: React.FC = () => {
             <div key={grp.id}>
               <div
                 onClick={() => toggleGroup(grp.id)}
-                className="group flex items-center justify-between px-1.5 py-1 rounded cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+                className="group flex items-center justify-between px-2 py-1.5 rounded-lg cursor-pointer hover:bg-black/[0.04] dark:hover:bg-white/[0.04]"
               >
                 <div className="flex items-center gap-1.5 text-xs font-medium min-w-0">
-                  {collapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  {collapsed ? (
+                    <ChevronRight className="w-3.5 h-3.5 opacity-60" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 opacity-60" />
+                  )}
                   <Folder className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--folder)" }} />
                   <span className="truncate">{grp.name}</span>
-                  <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                    ({groupSites.length})
+                  <span className="text-[11px] tabular-nums" style={{ color: "var(--text-muted)" }}>
+                    {groupSites.length}
                   </span>
                 </div>
                 <button
@@ -279,12 +310,14 @@ export const Sidebar: React.FC = () => {
                     await refreshSites();
                   }}
                   title={dict.sidebar.deleteGroup}
-                  className="opacity-0 group-hover:opacity-70 hover:opacity-100 p-0.5 cursor-pointer"
+                  className="opacity-0 group-hover:opacity-70 hover:opacity-100 p-1 rounded cursor-pointer"
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>
               </div>
-              {!collapsed && <div className="pl-3 space-y-0.5">{groupSites.map((s) => renderSiteItem(s))}</div>}
+              {!collapsed && (
+                <div className="pl-2.5 mt-0.5 space-y-0.5">{groupSites.map((s) => renderSiteItem(s))}</div>
+              )}
             </div>
           );
         })}
@@ -292,7 +325,10 @@ export const Sidebar: React.FC = () => {
         {ungroupedSites.length > 0 && (
           <div>
             {groups.length > 0 && (
-              <div className="px-1.5 py-1 text-[11px] font-semibold" style={{ color: "var(--text-muted)" }}>
+              <div
+                className="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider"
+                style={{ color: "var(--text-muted)" }}
+              >
                 {dict.sidebar.ungrouped}
               </div>
             )}
@@ -301,19 +337,21 @@ export const Sidebar: React.FC = () => {
         )}
 
         {filteredSites.length === 0 && (
-          <div className="px-2 py-8 text-center text-xs space-y-1" style={{ color: "var(--text-muted)" }}>
-            <div className="font-medium">{dict.sidebar.emptySites}</div>
-            <div>{dict.sidebar.emptyHint}</div>
+          <div className="px-4 py-12 text-center text-xs space-y-1.5" style={{ color: "var(--text-muted)" }}>
+            <div className="font-medium text-[var(--text-secondary)]">{dict.sidebar.emptySites}</div>
+            <div className="leading-relaxed">{dict.sidebar.emptyHint}</div>
           </div>
         )}
       </div>
 
       {/* Footer Actions */}
-      <div className="p-2 border-t flex items-center gap-1.5" style={{ borderColor: "var(--border-color)" }}>
+      <div
+        className="p-2.5 border-t flex items-center gap-1.5"
+        style={{ borderColor: "var(--border-color)" }}
+      >
         <button
           onClick={() => openSiteModal(null)}
-          className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-md text-xs font-medium text-white cursor-pointer"
-          style={{ backgroundColor: "var(--primary)" }}
+          className="ftpgo-btn-primary flex-1 flex items-center justify-center gap-1.5 h-8 rounded-lg text-xs font-medium cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>{dict.sidebar.newSite}</span>
@@ -321,8 +359,7 @@ export const Sidebar: React.FC = () => {
         <button
           onClick={() => void handleImport()}
           title={dict.sidebar.importSites}
-          className="flex items-center gap-1 px-2 py-1.5 rounded-md text-xs border cursor-pointer"
-          style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
+          className="ftpgo-btn-secondary flex items-center gap-1 px-2.5 h-8 rounded-lg text-xs cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
           <span>{dict.sidebar.importSites}</span>
@@ -330,8 +367,7 @@ export const Sidebar: React.FC = () => {
         <button
           onClick={() => void handleExport([])}
           title={dict.sidebar.exportSites}
-          className="flex items-center gap-1 px-2 py-1.5 rounded-md text-xs border cursor-pointer"
-          style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
+          className="ftpgo-btn-secondary flex items-center gap-1 px-2.5 h-8 rounded-lg text-xs cursor-pointer"
         >
           <Upload className="w-3.5 h-3.5" />
           <span>{dict.sidebar.exportSites}</span>
@@ -349,11 +385,11 @@ export const Sidebar: React.FC = () => {
           }}
         >
           <div
-            className="fixed py-1 rounded-md shadow-lg border min-w-[150px] text-xs"
+            className="ftpgo-menu-enter fixed p-1 rounded-xl border min-w-[160px] text-xs"
             style={{
               left: siteMenu.x,
               top: siteMenu.y,
-              backgroundColor: "var(--bg-surface)",
+              backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-color)",
             }}
           >
@@ -362,7 +398,7 @@ export const Sidebar: React.FC = () => {
                 void connectSiteInTab(siteMenu.site, {}, false);
                 setSiteMenu(null);
               }}
-              className="w-full px-3 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer font-medium"
+              className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer font-medium"
             >
               {dict.topBar.connect}
             </button>
@@ -371,7 +407,7 @@ export const Sidebar: React.FC = () => {
                 openSiteModal(siteMenu.site);
                 setSiteMenu(null);
               }}
-              className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
             >
               <Pencil className="w-3.5 h-3.5" />
               <span>{dict.common.edit}</span>
@@ -381,7 +417,7 @@ export const Sidebar: React.FC = () => {
                 void handleDuplicate(siteMenu.site);
                 setSiteMenu(null);
               }}
-              className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
             >
               <Copy className="w-3.5 h-3.5" />
               <span>{dict.common.duplicate}</span>
@@ -391,7 +427,7 @@ export const Sidebar: React.FC = () => {
                 void handleExport([siteMenu.site.id]);
                 setSiteMenu(null);
               }}
-              className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
               <span>{dict.sidebar.exportSites}</span>
@@ -402,7 +438,7 @@ export const Sidebar: React.FC = () => {
                 void handleDeleteSite(siteMenu.site);
                 setSiteMenu(null);
               }}
-              className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer"
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-red-600 dark:text-red-400 hover:bg-red-500/10 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>{dict.common.delete}</span>

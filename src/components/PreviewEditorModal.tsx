@@ -157,8 +157,8 @@ export const PreviewEditorModal: React.FC = () => {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-6">
       <div
-        className="w-[90vw] max-w-6xl h-[86vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden"
-        style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
+        className="ftpgo-modal-enter w-[90vw] max-w-6xl h-[86vh] rounded-2xl border flex flex-col overflow-hidden"
+        style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-color)" }}
       >
         <div
           className="flex items-center justify-between px-5 py-3.5 border-b text-sm"

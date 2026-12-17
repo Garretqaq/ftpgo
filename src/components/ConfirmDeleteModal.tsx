@@ -44,9 +44,9 @@ export const ConfirmDeleteModal: React.FC = () => {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-6">
       <div
-        className="w-full max-w-lg rounded-2xl border shadow-2xl p-6 space-y-4 text-sm"
+        className="ftpgo-modal-enter w-full max-w-lg rounded-2xl border p-6 space-y-4 text-sm"
         style={{
-          backgroundColor: "var(--bg-surface)",
+          backgroundColor: "var(--bg-elevated)",
           borderColor: deleteTarget.isProd ? "var(--danger)" : "var(--border-color)",
         }}
       >
@@ -82,8 +82,7 @@ export const ConfirmDeleteModal: React.FC = () => {
         <div className="flex justify-end gap-2.5">
           <button
             onClick={() => setDeleteTarget(null)}
-            className="px-4 py-2 rounded-lg border font-medium cursor-pointer"
-            style={{ borderColor: "var(--border-color)" }}
+            className="ftpgo-btn-secondary px-4 py-2 rounded-lg font-medium cursor-pointer"
           >
             {dict.common.cancel}
           </button>

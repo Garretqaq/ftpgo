@@ -43,8 +43,8 @@ export const PasswordPromptModal: React.FC = () => {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-6">
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-md rounded-2xl border shadow-2xl p-6 space-y-4 text-sm"
-        style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
+        className="ftpgo-modal-enter w-full max-w-md rounded-2xl border p-6 space-y-4 text-sm"
+        style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-color)" }}
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 font-semibold text-base">
@@ -73,8 +73,7 @@ export const PasswordPromptModal: React.FC = () => {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder={dict.siteModal.password}
-          className="w-full px-3 py-2 rounded-lg border outline-none text-sm"
-          style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-color)" }}
+          className="ftpgo-input w-full h-[38px] px-3 rounded-lg outline-none text-sm"
         />
         <label className="flex items-center gap-2.5 cursor-pointer">
           <input
@@ -92,15 +91,13 @@ export const PasswordPromptModal: React.FC = () => {
               setPasswordPromptSite(null);
               setPassword("");
             }}
-            className="px-4 py-2 rounded-lg border font-medium cursor-pointer"
-            style={{ borderColor: "var(--border-color)" }}
+            className="ftpgo-btn-secondary px-4 py-2 rounded-lg font-medium cursor-pointer"
           >
             {dict.common.cancel}
           </button>
           <button
             type="submit"
-            className="px-5 py-2 rounded-lg text-white font-medium cursor-pointer"
-            style={{ backgroundColor: "var(--primary)" }}
+            className="ftpgo-btn-primary px-5 py-2 rounded-lg font-medium cursor-pointer"
           >
             {dict.topBar.connect}
           </button>

@@ -11,9 +11,9 @@ export const ToastContainer: React.FC = () => {
       {toasts.map((t) => (
         <div
           key={t.id}
-          className="flex items-center gap-2 px-3 py-2 rounded-lg shadow-lg border text-xs"
+          className="ftpgo-menu-enter flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border text-xs"
           style={{
-            backgroundColor: "var(--bg-surface)",
+            backgroundColor: "var(--bg-elevated)",
             borderColor:
               t.kind === "error"
                 ? "var(--danger)"

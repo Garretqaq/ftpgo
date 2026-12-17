@@ -128,10 +128,11 @@ export const Select: React.FC<SelectProps> = ({
         type="button"
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
-        className={`w-full flex items-center justify-between border outline-none transition-colors cursor-pointer disabled:opacity-50 text-left ${triggerCls} ${className}`}
+        className={`w-full flex items-center justify-between border outline-none transition-all cursor-pointer disabled:opacity-50 text-left ${triggerCls} ${className}`}
         style={{
-          backgroundColor: isSm ? "var(--bg-surface)" : "var(--bg-app)",
+          backgroundColor: isSm ? "var(--bg-surface)" : open ? "var(--bg-surface)" : "var(--bg-app)",
           borderColor: open ? "var(--primary)" : "var(--border-color)",
+          boxShadow: open ? "0 0 0 3px rgba(37, 123, 255, 0.14)" : "none",
           color: selectedOption ? "var(--text-primary)" : "var(--text-muted)",
         }}
       >
@@ -147,14 +148,14 @@ export const Select: React.FC<SelectProps> = ({
         createPortal(
           <div
             ref={menuRef}
-            className="fixed z-[100] rounded-xl border shadow-xl py-1 overflow-y-auto"
+            className="ftpgo-menu-enter fixed z-[100] rounded-xl border p-1 overflow-y-auto"
             style={{
               left: pos.left,
-              width: Math.max(pos.width, isSm ? 120 : pos.width),
+              width: Math.max(pos.width, isSm ? 128 : pos.width),
               top: pos.top,
               bottom: pos.bottom,
               maxHeight: pos.maxHeight,
-              backgroundColor: "var(--bg-surface)",
+              backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-color)",
             }}
           >
@@ -171,7 +172,7 @@ export const Select: React.FC<SelectProps> = ({
                     setOpen(false);
                     triggerRef.current?.focus();
                   }}
-                  className={`w-full flex items-center justify-between gap-2 text-left cursor-pointer transition-colors ${
+                  className={`w-full flex items-center justify-between gap-2 rounded-lg text-left cursor-pointer transition-colors ${
                     isSm ? "px-2.5 py-1.5 text-xs" : "px-3 py-2 text-sm"
                   }`}
                   style={{

@@ -36,16 +36,14 @@ export const SettingsModal: React.FC = () => {
     }
   };
 
-  const inputCls =
-    "w-full h-[38px] px-3 rounded-lg border outline-none text-sm transition-colors focus:border-[var(--primary)]";
-  const inputStyle = { backgroundColor: "var(--bg-app)", borderColor: "var(--border-color)" };
+  const inputCls = "ftpgo-input w-full h-[38px] px-3 rounded-lg outline-none text-sm";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-6">
       <form
         onSubmit={handleSave}
-        className="w-full max-w-2xl rounded-2xl border shadow-2xl flex flex-col max-h-[90vh] text-sm"
-        style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
+        className="ftpgo-modal-enter w-full max-w-2xl rounded-2xl border flex flex-col max-h-[90vh] text-sm"
+        style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-color)" }}
       >
         <div
           className="flex items-center justify-between px-6 py-4 border-b"
@@ -104,7 +102,6 @@ export const SettingsModal: React.FC = () => {
                 value={form.maxConcurrency}
                 onChange={(e) => setForm({ ...form, maxConcurrency: Number(e.target.value) })}
                 className={inputCls}
-                style={inputStyle}
               />
             </label>
             <label className="space-y-1.5 block">
@@ -118,7 +115,6 @@ export const SettingsModal: React.FC = () => {
                 value={form.keepAliveSeconds}
                 onChange={(e) => setForm({ ...form, keepAliveSeconds: Number(e.target.value) })}
                 className={inputCls}
-                style={inputStyle}
               />
             </label>
           </div>
@@ -150,7 +146,6 @@ export const SettingsModal: React.FC = () => {
                 onChange={(e) => setForm({ ...form, externalEditorPath: e.target.value })}
                 placeholder="/Applications/Visual Studio Code.app"
                 className={inputCls}
-                style={inputStyle}
               />
               <button
                 type="button"
@@ -164,8 +159,7 @@ export const SettingsModal: React.FC = () => {
                   });
                   if (files?.[0]) setForm({ ...form, externalEditorPath: files[0] });
                 }}
-                className="h-[38px] px-3.5 rounded-lg border text-sm shrink-0 cursor-pointer"
-                style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
+                className="ftpgo-btn-secondary h-[38px] px-3.5 rounded-lg text-sm shrink-0 cursor-pointer"
               >
                 {dict.common.browse}
               </button>
@@ -219,15 +213,13 @@ export const SettingsModal: React.FC = () => {
           <button
             type="button"
             onClick={() => setSettingsOpen(false)}
-            className="px-4 py-2 rounded-lg border font-medium cursor-pointer"
-            style={{ borderColor: "var(--border-color)" }}
+            className="ftpgo-btn-secondary px-4 py-2 rounded-lg font-medium cursor-pointer"
           >
             {dict.common.cancel}
           </button>
           <button
             type="submit"
-            className="px-5 py-2 rounded-lg text-white font-medium cursor-pointer"
-            style={{ backgroundColor: "var(--primary)" }}
+            className="ftpgo-btn-primary px-5 py-2 rounded-lg font-medium cursor-pointer"
           >
             {dict.common.save}
           </button>

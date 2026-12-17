@@ -13,7 +13,7 @@ import { formatErrorMessage, useI18n } from "../i18n";
 import { useAppStore } from "../stores/useAppStore";
 import { Select } from "./Select";
 
-const COLOR_SWATCHES = ["#257BFF", "#DC2626", "#D97706", "#16A34A", "#7C3AED", "#0D9488"];
+const COLOR_SWATCHES = ["#257BFF", "#DC2626", "#D97706", "#16A34A", "#0EA5E9", "#64748B"];
 
 export const SiteModal: React.FC = () => {
   const dict = useI18n();
@@ -176,16 +176,14 @@ export const SiteModal: React.FC = () => {
     }
   };
 
-  const inputCls =
-    "w-full h-[38px] px-3 rounded-lg border outline-none text-sm transition-colors focus:border-[var(--primary)]";
-  const inputStyle = { backgroundColor: "var(--bg-app)", borderColor: "var(--border-color)" };
+  const inputCls = "ftpgo-input w-full h-[38px] px-3 rounded-lg outline-none text-sm";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-6">
       <form
         onSubmit={handleSave}
-        className="w-full max-w-3xl rounded-2xl border shadow-2xl flex flex-col max-h-[90vh]"
-        style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
+        className="ftpgo-modal-enter w-full max-w-3xl rounded-2xl border flex flex-col max-h-[90vh]"
+        style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-color)" }}
       >
         {/* Header */}
         <div
@@ -218,7 +216,6 @@ export const SiteModal: React.FC = () => {
                   onChange={(e) => setName(e.target.value)}
                   placeholder="My Server"
                   className={inputCls}
-                  style={inputStyle}
                 />
               </label>
               <label className="space-y-1.5 block">
@@ -309,7 +306,6 @@ export const SiteModal: React.FC = () => {
                   onChange={(e) => setHost(e.target.value)}
                   placeholder="192.168.1.10 / example.com"
                   className={inputCls}
-                  style={inputStyle}
                 />
               </label>
               <label className="col-span-2 space-y-1.5 block">
@@ -320,7 +316,6 @@ export const SiteModal: React.FC = () => {
                   value={port}
                   onChange={(e) => setPort(e.target.value)}
                   className={inputCls}
-                  style={inputStyle}
                 />
               </label>
             </div>
@@ -334,7 +329,6 @@ export const SiteModal: React.FC = () => {
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   className={inputCls}
-                  style={inputStyle}
                 />
               </label>
               {protocol === "sftp" ? (
@@ -380,7 +374,6 @@ export const SiteModal: React.FC = () => {
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={editingSite?.hasPassword ? dict.siteModal.passwordPlaceholderSaved : ""}
                   className={inputCls}
-                  style={inputStyle}
                 />
               </label>
             )}
@@ -397,7 +390,6 @@ export const SiteModal: React.FC = () => {
                       onChange={(e) => setPrivateKeyPath(e.target.value)}
                       placeholder="~/.ssh/id_ed25519"
                       className={inputCls}
-                      style={inputStyle}
                     />
                     <button
                       type="button"
@@ -411,8 +403,7 @@ export const SiteModal: React.FC = () => {
                         });
                         if (files?.[0]) setPrivateKeyPath(files[0]);
                       }}
-                      className="h-[38px] px-3.5 rounded-lg border text-sm shrink-0 cursor-pointer"
-                      style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
+                      className="ftpgo-btn-secondary h-[38px] px-3.5 rounded-lg text-sm shrink-0 cursor-pointer"
                     >
                       {dict.common.browse}
                     </button>
@@ -428,7 +419,6 @@ export const SiteModal: React.FC = () => {
                     onChange={(e) => setPassphrase(e.target.value)}
                     placeholder={editingSite?.hasPassphrase ? dict.siteModal.passwordPlaceholderSaved : ""}
                     className={inputCls}
-                    style={inputStyle}
                   />
                 </label>
               </div>
@@ -495,7 +485,6 @@ export const SiteModal: React.FC = () => {
                   value={defaultLocalDir}
                   onChange={(e) => setDefaultLocalDir(e.target.value)}
                   className={inputCls}
-                  style={inputStyle}
                 />
                 <button
                   type="button"
@@ -503,8 +492,7 @@ export const SiteModal: React.FC = () => {
                     const p = await AppService.pickDirectory(dict.siteModal.defaultLocalDir);
                     if (p) setDefaultLocalDir(p);
                   }}
-                  className="h-[38px] px-2.5 rounded-lg border cursor-pointer shrink-0 flex items-center justify-center"
-                  style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
+                  className="ftpgo-btn-secondary h-[38px] px-2.5 rounded-lg cursor-pointer shrink-0 flex items-center justify-center"
                 >
                   <FolderOpen className="w-4 h-4" />
                 </button>
@@ -518,7 +506,6 @@ export const SiteModal: React.FC = () => {
                 value={defaultRemoteDir}
                 onChange={(e) => setDefaultRemoteDir(e.target.value)}
                 className={inputCls}
-                style={inputStyle}
               />
             </label>
             <label className="col-span-3 space-y-1.5 block">
@@ -532,7 +519,6 @@ export const SiteModal: React.FC = () => {
                 value={maxConcurrency}
                 onChange={(e) => setMaxConcurrency(Number(e.target.value))}
                 className={inputCls}
-                style={inputStyle}
               />
             </label>
           </div>
@@ -559,8 +545,7 @@ export const SiteModal: React.FC = () => {
             type="button"
             disabled={testing || !host.trim()}
             onClick={() => void handleTest()}
-            className="px-4 py-2 rounded-lg border font-medium cursor-pointer disabled:opacity-50"
-            style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
+            className="ftpgo-btn-secondary px-4 py-2 rounded-lg font-medium cursor-pointer disabled:opacity-50"
           >
             {testing ? dict.siteModal.testing : dict.siteModal.testConn}
           </button>
@@ -568,16 +553,14 @@ export const SiteModal: React.FC = () => {
             <button
               type="button"
               onClick={closeSiteModal}
-              className="px-4 py-2 rounded-lg border font-medium cursor-pointer"
-              style={{ borderColor: "var(--border-color)" }}
+              className="ftpgo-btn-secondary px-4 py-2 rounded-lg font-medium cursor-pointer"
             >
               {dict.common.cancel}
             </button>
             <button
               type="submit"
               disabled={saving || !host.trim()}
-              className="px-5 py-2 rounded-lg text-white font-medium cursor-pointer disabled:opacity-50"
-              style={{ backgroundColor: "var(--primary)" }}
+              className="ftpgo-btn-primary px-5 py-2 rounded-lg font-medium cursor-pointer disabled:opacity-50"
             >
               {dict.common.save}
             </button>

@@ -56,8 +56,8 @@ export const ChmodModal: React.FC = () => {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-6">
       <form
         onSubmit={handleApply}
-        className="w-full max-w-md rounded-2xl border shadow-2xl text-sm"
-        style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
+        className="ftpgo-modal-enter w-full max-w-md rounded-2xl border text-sm"
+        style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-color)" }}
       >
         <div
           className="flex items-center justify-between px-6 py-4 border-b"
@@ -110,8 +110,7 @@ export const ChmodModal: React.FC = () => {
                 const v = e.target.value.replace(/[^0-7]/g, "");
                 setOctal(v);
               }}
-              className="w-28 px-3 py-1.5 rounded-lg border font-mono text-center text-sm outline-none"
-              style={{ backgroundColor: "var(--bg-app)", borderColor: "var(--border-color)" }}
+              className="ftpgo-input w-28 px-3 py-1.5 rounded-lg font-mono text-center text-sm outline-none"
             />
           </label>
         </div>
@@ -122,15 +121,13 @@ export const ChmodModal: React.FC = () => {
           <button
             type="button"
             onClick={() => setChmodTarget(null)}
-            className="px-4 py-2 rounded-lg border font-medium cursor-pointer"
-            style={{ borderColor: "var(--border-color)" }}
+            className="ftpgo-btn-secondary px-4 py-2 rounded-lg font-medium cursor-pointer"
           >
             {dict.common.cancel}
           </button>
           <button
             type="submit"
-            className="px-5 py-2 rounded-lg text-white font-medium cursor-pointer"
-            style={{ backgroundColor: "var(--primary)" }}
+            className="ftpgo-btn-primary px-5 py-2 rounded-lg font-medium cursor-pointer"
           >
             {dict.chmodModal.apply}
           </button>
