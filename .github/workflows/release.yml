@@ -1,0 +1,292 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        type: string
+      draft:
+        description: "Publish as draft release"
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: "Mark as pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      draft: ${{ steps.meta.outputs.draft }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Resolve version and flags
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+            DRAFT="${{ inputs.draft }}"
+            PRERELEASE="${{ inputs.prerelease }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            DRAFT="false"
+            if [[ "$TAG" == *-* ]]; then
+              PRERELEASE="true"
+            else
+              PRERELEASE="false"
+            fi
+          fi
+
+          if [[ "$TAG" != v* ]]; then
+            TAG="v${TAG}"
+          fi
+          VERSION="${TAG#v}"
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "draft=${DRAFT}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+
+  build-macos:
+    name: Build macOS (arm64 & amd64)
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install frontend dependencies & build web assets
+        run: |
+          bun install --frozen-lockfile
+          bun run build:web
+
+      - name: Build macOS apps & DMGs
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          ./node_modules/.bin/mygo build \
+            -skip-build-command \
+            -version "$VERSION" \
+            -platform "darwin/arm64,darwin/amd64" \
+            -o build
+
+      - name: Package macOS release assets
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          mkdir -p release-assets
+          for arch in arm64 amd64; do
+            dir="build/darwin-${arch}"
+            dmg="$(find "$dir" -maxdepth 1 -name '*.dmg' | head -n 1)"
+            if [ -n "$dmg" ]; then
+              cp "$dmg" "release-assets/ftpgo-${VERSION}-darwin-${arch}.dmg"
+            fi
+            app="$(find "$dir" -maxdepth 1 -name '*.app' | head -n 1)"
+            if [ -n "$app" ]; then
+              ditto -c -k --sequesterRsrc --keepParent "$app" "release-assets/ftpgo-${VERSION}-darwin-${arch}.zip"
+            fi
+          done
+          ls -lh release-assets/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-macos
+          path: release-assets/*
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows (x64 & arm64)
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install frontend dependencies & build web assets
+        shell: bash
+        run: |
+          bun install --frozen-lockfile
+          bun run build:web
+
+      - name: Build Windows executables & NSIS installers
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          ./node_modules/.bin/mygo build \
+            -skip-build-command \
+            -version "$VERSION" \
+            -platform "windows/amd64,windows/arm64" \
+            -o build
+
+      - name: Package Windows release assets
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          foreach ($arch in @("amd64", "arm64")) {
+            $dir = "build/windows-$arch"
+            $setup = Get-ChildItem -Path $dir -Filter "*setup*.exe" | Select-Object -First 1
+            if ($setup) {
+              Copy-Item $setup.FullName "release-assets/ftpgo-$env:VERSION-windows-$arch-setup.exe"
+            }
+            $portableFiles = Get-ChildItem -Path $dir | Where-Object { $_.Name -notlike "*setup*.exe" }
+            if ($portableFiles) {
+              Compress-Archive -Path $portableFiles.FullName -DestinationPath "release-assets/ftpgo-$env:VERSION-windows-$arch.zip" -Force
+            }
+          }
+          Get-ChildItem release-assets | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-windows
+          path: release-assets/*
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux (x64 & arm64)
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install frontend dependencies & build web assets
+        run: |
+          bun install --frozen-lockfile
+          bun run build:web
+
+      - name: Build Linux packages (deb, rpm, tar.gz, PKGBUILD)
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          ./node_modules/.bin/mygo build \
+            -skip-build-command \
+            -version "$VERSION" \
+            -platform "linux/amd64,linux/arm64" \
+            -o build
+
+      - name: Package Linux release assets
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          mkdir -p release-assets
+          for arch in amd64 arm64; do
+            dir="build/linux-${arch}"
+            if [ ! -d "$dir" ]; then
+              continue
+            fi
+            for f in "$dir"/*.deb "$dir"/*.rpm "$dir"/*.tar.gz; do
+              [ -e "$f" ] && cp "$f" release-assets/
+            done
+            if [ -f "$dir/PKGBUILD" ]; then
+              cp "$dir/PKGBUILD" "release-assets/ftpgo-${VERSION}-linux-${arch}.PKGBUILD"
+            fi
+            if [ -f "$dir/.SRCINFO" ]; then
+              cp "$dir/.SRCINFO" "release-assets/ftpgo-${VERSION}-linux-${arch}.SRCINFO"
+            fi
+          done
+          ls -lh release-assets/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-linux
+          path: release-assets/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [prepare, build-macos, build-windows, build-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: assets-*
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Generate Chinese Release Notes
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          python3 scripts/gen_release_notes.py "$TAG" release-assets > release-notes.md
+          cat release-notes.md
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          DRAFT: ${{ needs.prepare.outputs.draft }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          TITLE="FtpGo ${TAG}"
+          EXTRA_FLAGS=()
+          if [ "$DRAFT" = "true" ]; then
+            EXTRA_FLAGS+=(--draft)
+          fi
+          if [ "$PRERELEASE" = "true" ]; then
+            EXTRA_FLAGS+=(--prerelease)
+          elif [ "$DRAFT" != "true" ]; then
+            EXTRA_FLAGS+=(--latest)
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md "${EXTRA_FLAGS[@]}"
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "$TITLE" \
+              --notes-file release-notes.md \
+              "${EXTRA_FLAGS[@]}"
+          fi
