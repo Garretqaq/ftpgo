@@ -375,7 +375,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
 
       {/* Pane Header + Toolbar */}
       <div
-        className="flex items-center justify-between px-3 py-2 border-b gap-2"
+        className="flex items-center justify-between px-3 h-10 shrink-0 border-b gap-2"
         style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
       >
         <div className="flex items-center gap-2 text-xs font-semibold min-w-0">
@@ -518,7 +518,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
 
       {/* Breadcrumb / Editable Path + Filter */}
       <div
-        className="flex items-center gap-2 px-3 py-2 border-b text-xs"
+        className="flex items-center gap-2 px-3 h-11 shrink-0 border-b text-xs"
         style={{ backgroundColor: "var(--bg-sidebar)", borderColor: "var(--border-color)" }}
       >
         <div
