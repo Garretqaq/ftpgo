@@ -19,6 +19,7 @@ import { formatBytes, formatETA, formatSpeed } from "../utils/format";
 import { useAppStore } from "../stores/useAppStore";
 import { useTabsStore } from "../stores/useTabsStore";
 import { useTransferStore } from "../stores/useTransferStore";
+import { Select } from "./Select";
 
 export const BottomDrawer: React.FC = () => {
   const dict = useI18n();
@@ -288,33 +289,33 @@ export const BottomDrawer: React.FC = () => {
                 style={{ borderColor: "var(--border-color)" }}
               >
                 <div className="flex items-center gap-2">
-                  <select
-                    value={logSessionFilter}
-                    onChange={(e) => setLogSessionFilter(e.target.value)}
-                    className="px-2 py-0.5 rounded border outline-none text-xs"
-                    style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
-                  >
-                    <option value="all">{dict.drawer.allSessions}</option>
-                    {tabs
-                      .filter((t) => t.sessionId)
-                      .map((t) => (
-                        <option key={t.sessionId} value={t.sessionId}>
-                          {t.title}
-                        </option>
-                      ))}
-                  </select>
-                  <select
-                    value={logLevelFilter}
-                    onChange={(e) => setLogLevelFilter(e.target.value)}
-                    className="px-2 py-0.5 rounded border outline-none text-xs"
-                    style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
-                  >
-                    <option value="all">{dict.drawer.allLevels}</option>
-                    <option value="info">INFO</option>
-                    <option value="command">COMMAND</option>
-                    <option value="response">RESPONSE</option>
-                    <option value="error">ERROR</option>
-                  </select>
+                  <div className="w-36">
+                    <Select
+                      size="sm"
+                      value={logSessionFilter}
+                      onChange={setLogSessionFilter}
+                      options={[
+                        { value: "all", label: dict.drawer.allSessions },
+                        ...tabs
+                          .filter((t) => t.sessionId)
+                          .map((t) => ({ value: t.sessionId, label: t.title })),
+                      ]}
+                    />
+                  </div>
+                  <div className="w-32">
+                    <Select
+                      size="sm"
+                      value={logLevelFilter}
+                      onChange={setLogLevelFilter}
+                      options={[
+                        { value: "all", label: dict.drawer.allLevels },
+                        { value: "info", label: "INFO" },
+                        { value: "command", label: "COMMAND" },
+                        { value: "response", label: "RESPONSE" },
+                        { value: "error", label: "ERROR" },
+                      ]}
+                    />
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <button

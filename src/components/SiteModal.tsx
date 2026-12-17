@@ -11,6 +11,7 @@ import {
 } from "../mygo";
 import { formatErrorMessage, useI18n } from "../i18n";
 import { useAppStore } from "../stores/useAppStore";
+import { Select } from "./Select";
 
 const COLOR_SWATCHES = ["#257BFF", "#DC2626", "#D97706", "#16A34A", "#7C3AED", "#0D9488"];
 
@@ -176,7 +177,7 @@ export const SiteModal: React.FC = () => {
   };
 
   const inputCls =
-    "w-full px-3 py-2 rounded-lg border outline-none text-sm transition-colors focus:border-[var(--primary)]";
+    "w-full h-[38px] px-3 rounded-lg border outline-none text-sm transition-colors focus:border-[var(--primary)]";
   const inputStyle = { backgroundColor: "var(--bg-app)", borderColor: "var(--border-color)" };
 
   return (
@@ -224,19 +225,14 @@ export const SiteModal: React.FC = () => {
                 <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
                   {dict.siteModal.group}
                 </span>
-                <select
+                <Select
                   value={groupId}
-                  onChange={(e) => setGroupId(e.target.value)}
-                  className={inputCls}
-                  style={inputStyle}
-                >
-                  <option value="">{dict.sidebar.ungrouped}</option>
-                  {groups.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setGroupId}
+                  options={[
+                    { value: "", label: dict.sidebar.ungrouped },
+                    ...groups.map((g) => ({ value: g.id, label: g.name })),
+                  ]}
+                />
               </label>
             </div>
 
@@ -245,23 +241,21 @@ export const SiteModal: React.FC = () => {
                 <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
                   {dict.siteModal.envTag}
                 </span>
-                <select
+                <Select
                   value={envTag}
-                  onChange={(e) => {
-                    const val = e.target.value;
+                  onChange={(val) => {
                     setEnvTag(val);
                     if (val === "prod") setColor("#DC2626");
                     else if (val === "staging") setColor("#D97706");
                     else if (val === "test") setColor("#16A34A");
                   }}
-                  className={inputCls}
-                  style={inputStyle}
-                >
-                  <option value="">{dict.siteModal.envNone}</option>
-                  <option value="prod">{dict.siteModal.envProd}</option>
-                  <option value="staging">{dict.siteModal.envStaging}</option>
-                  <option value="test">{dict.siteModal.envTest}</option>
-                </select>
+                  options={[
+                    { value: "", label: dict.siteModal.envNone },
+                    { value: "prod", label: dict.siteModal.envProd },
+                    { value: "staging", label: dict.siteModal.envStaging },
+                    { value: "test", label: dict.siteModal.envTest },
+                  ]}
+                />
               </label>
               <div className="space-y-1.5">
                 <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
@@ -295,16 +289,15 @@ export const SiteModal: React.FC = () => {
                 <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
                   {dict.siteModal.protocol}
                 </span>
-                <select
+                <Select
                   value={protocol}
-                  onChange={(e) => handleProtocolChange(e.target.value as ProtocolType)}
-                  className={inputCls}
-                  style={inputStyle}
-                >
-                  <option value="sftp">SFTP (SSH)</option>
-                  <option value="ftp">FTP</option>
-                  <option value="ftps">FTPS (TLS)</option>
-                </select>
+                  onChange={(val) => handleProtocolChange(val as ProtocolType)}
+                  options={[
+                    { value: "sftp", label: "SFTP (SSH)" },
+                    { value: "ftp", label: "FTP" },
+                    { value: "ftps", label: "FTPS (TLS)" },
+                  ]}
+                />
               </label>
               <label className="col-span-7 space-y-1.5 block">
                 <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
@@ -349,31 +342,29 @@ export const SiteModal: React.FC = () => {
                   <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
                     {dict.siteModal.authType}
                   </span>
-                  <select
+                  <Select
                     value={authType}
-                    onChange={(e) => setAuthType(e.target.value as AuthType)}
-                    className={inputCls}
-                    style={inputStyle}
-                  >
-                    <option value="password">{dict.siteModal.authPassword}</option>
-                    <option value="private_key">{dict.siteModal.authPrivateKey}</option>
-                    <option value="ssh_agent">{dict.siteModal.authAgent}</option>
-                  </select>
+                    onChange={(val) => setAuthType(val as AuthType)}
+                    options={[
+                      { value: "password", label: dict.siteModal.authPassword },
+                      { value: "private_key", label: dict.siteModal.authPrivateKey },
+                      { value: "ssh_agent", label: dict.siteModal.authAgent },
+                    ]}
+                  />
                 </label>
               ) : (
                 <label className="space-y-1.5 block">
                   <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
                     {dict.siteModal.charset}
                   </span>
-                  <select
+                  <Select
                     value={charset}
-                    onChange={(e) => setCharset(e.target.value as Charset)}
-                    className={inputCls}
-                    style={inputStyle}
-                  >
-                    <option value="utf-8">UTF-8</option>
-                    <option value="gbk">GBK / GB18030</option>
-                  </select>
+                    onChange={(val) => setCharset(val as Charset)}
+                    options={[
+                      { value: "utf-8", label: "UTF-8" },
+                      { value: "gbk", label: "GBK / GB18030" },
+                    ]}
+                  />
                 </label>
               )}
             </div>
@@ -420,7 +411,7 @@ export const SiteModal: React.FC = () => {
                         });
                         if (files?.[0]) setPrivateKeyPath(files[0]);
                       }}
-                      className="px-3.5 py-2 rounded-lg border text-sm shrink-0 cursor-pointer"
+                      className="h-[38px] px-3.5 rounded-lg border text-sm shrink-0 cursor-pointer"
                       style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
                     >
                       {dict.common.browse}
@@ -450,20 +441,21 @@ export const SiteModal: React.FC = () => {
               >
                 {protocol === "ftps" && (
                   <div className="flex items-center justify-between gap-4">
-                    <span className="font-medium text-xs">{dict.siteModal.ftpsMode}</span>
-                    <select
-                      value={ftpsMode}
-                      onChange={(e) => {
-                        const m = e.target.value as FTPSMode;
-                        setFtpsMode(m);
-                        setPort(m === "implicit" ? "990" : "21");
-                      }}
-                      className="px-3 py-1.5 rounded-lg border outline-none text-sm"
-                      style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
-                    >
-                      <option value="explicit">{dict.siteModal.ftpsExplicit}</option>
-                      <option value="implicit">{dict.siteModal.ftpsImplicit}</option>
-                    </select>
+                    <span className="font-medium text-xs shrink-0">{dict.siteModal.ftpsMode}</span>
+                    <div className="w-56">
+                      <Select
+                        value={ftpsMode}
+                        onChange={(val) => {
+                          const m = val as FTPSMode;
+                          setFtpsMode(m);
+                          setPort(m === "implicit" ? "990" : "21");
+                        }}
+                        options={[
+                          { value: "explicit", label: dict.siteModal.ftpsExplicit },
+                          { value: "implicit", label: dict.siteModal.ftpsImplicit },
+                        ]}
+                      />
+                    </div>
                   </div>
                 )}
                 <label className="flex items-center gap-2.5 cursor-pointer text-sm">
@@ -511,7 +503,7 @@ export const SiteModal: React.FC = () => {
                     const p = await AppService.pickDirectory(dict.siteModal.defaultLocalDir);
                     if (p) setDefaultLocalDir(p);
                   }}
-                  className="px-2.5 py-2 rounded-lg border cursor-pointer shrink-0"
+                  className="h-[38px] px-2.5 rounded-lg border cursor-pointer shrink-0 flex items-center justify-center"
                   style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
                 >
                   <FolderOpen className="w-4 h-4" />

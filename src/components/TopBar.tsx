@@ -18,6 +18,7 @@ import { useI18n, formatErrorMessage } from "../i18n";
 import { useAppStore } from "../stores/useAppStore";
 import { useTabsStore } from "../stores/useTabsStore";
 import { ProtocolType } from "../mygo";
+import { Select } from "./Select";
 
 export const TopBar: React.FC = () => {
   const dict = useI18n();
@@ -312,21 +313,23 @@ export const TopBar: React.FC = () => {
             borderColor: "var(--border-color)",
           }}
         >
-          <select
-            value={qProto}
-            onChange={(e) => handleProtoChange(e.target.value as ProtocolType)}
-            className="px-2 py-1 rounded border outline-none"
-            style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
-          >
-            <option value="sftp">SFTP</option>
-            <option value="ftp">FTP</option>
-            <option value="ftps">FTPS</option>
-          </select>
+          <div className="w-24">
+            <Select
+              size="sm"
+              value={qProto}
+              onChange={(val) => handleProtoChange(val as ProtocolType)}
+              options={[
+                { value: "sftp", label: "SFTP" },
+                { value: "ftp", label: "FTP" },
+                { value: "ftps", label: "FTPS" },
+              ]}
+            />
+          </div>
           <input
             value={qHost}
             onChange={(e) => setQHost(e.target.value)}
             placeholder={dict.topBar.host}
-            className="w-48 px-2 py-1 rounded border outline-none"
+            className="w-48 h-7 px-2 rounded-md border outline-none"
             style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
             required
           />
@@ -334,14 +337,14 @@ export const TopBar: React.FC = () => {
             value={qPort}
             onChange={(e) => setQPort(e.target.value)}
             placeholder={dict.topBar.port}
-            className="w-16 px-2 py-1 rounded border outline-none"
+            className="w-16 h-7 px-2 rounded-md border outline-none"
             style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
           />
           <input
             value={qUser}
             onChange={(e) => setQUser(e.target.value)}
             placeholder={dict.topBar.username}
-            className="w-28 px-2 py-1 rounded border outline-none"
+            className="w-28 h-7 px-2 rounded-md border outline-none"
             style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
           />
           <input
@@ -349,13 +352,13 @@ export const TopBar: React.FC = () => {
             value={qPass}
             onChange={(e) => setQPass(e.target.value)}
             placeholder={dict.topBar.password}
-            className="w-32 px-2 py-1 rounded border outline-none"
+            className="w-32 h-7 px-2 rounded-md border outline-none"
             style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-color)" }}
           />
           <button
             type="submit"
             disabled={qLoading}
-            className="px-3 py-1 rounded text-white font-medium cursor-pointer disabled:opacity-60"
+            className="h-7 px-3 rounded-md text-white font-medium cursor-pointer disabled:opacity-60"
             style={{ backgroundColor: "var(--primary)" }}
           >
             {qLoading ? dict.topBar.connecting : dict.topBar.connect}

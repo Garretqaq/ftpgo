@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { AppService, AppSettings, ConflictAction } from "../mygo";
 import { formatErrorMessage, useI18n } from "../i18n";
 import { useAppStore } from "../stores/useAppStore";
+import { Select } from "./Select";
 
 export const SettingsModal: React.FC = () => {
   const dict = useI18n();
@@ -36,7 +37,7 @@ export const SettingsModal: React.FC = () => {
   };
 
   const inputCls =
-    "w-full px-3 py-2 rounded-lg border outline-none text-sm transition-colors focus:border-[var(--primary)]";
+    "w-full h-[38px] px-3 rounded-lg border outline-none text-sm transition-colors focus:border-[var(--primary)]";
   const inputStyle = { backgroundColor: "var(--bg-app)", borderColor: "var(--border-color)" };
 
   return (
@@ -66,30 +67,28 @@ export const SettingsModal: React.FC = () => {
               <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
                 {dict.settingsModal.theme}
               </span>
-              <select
+              <Select
                 value={form.theme}
-                onChange={(e) => setForm({ ...form, theme: e.target.value })}
-                className={inputCls}
-                style={inputStyle}
-              >
-                <option value="system">{dict.topBar.themeSystem}</option>
-                <option value="light">{dict.topBar.themeLight}</option>
-                <option value="dark">{dict.topBar.themeDark}</option>
-              </select>
+                onChange={(val) => setForm({ ...form, theme: val })}
+                options={[
+                  { value: "system", label: dict.topBar.themeSystem },
+                  { value: "light", label: dict.topBar.themeLight },
+                  { value: "dark", label: dict.topBar.themeDark },
+                ]}
+              />
             </label>
             <label className="space-y-1.5 block">
               <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
                 {dict.settingsModal.language}
               </span>
-              <select
+              <Select
                 value={form.language}
-                onChange={(e) => setForm({ ...form, language: e.target.value })}
-                className={inputCls}
-                style={inputStyle}
-              >
-                <option value="zh-CN">简体中文</option>
-                <option value="en-US">English</option>
-              </select>
+                onChange={(val) => setForm({ ...form, language: val })}
+                options={[
+                  { value: "zh-CN", label: "简体中文" },
+                  { value: "en-US", label: "English" },
+                ]}
+              />
             </label>
           </div>
 
@@ -128,18 +127,17 @@ export const SettingsModal: React.FC = () => {
             <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
               {dict.settingsModal.defaultConflict}
             </span>
-            <select
+            <Select
               value={form.defaultConflictAction}
-              onChange={(e) => setForm({ ...form, defaultConflictAction: e.target.value as ConflictAction })}
-              className={inputCls}
-              style={inputStyle}
-            >
-              <option value="ask">{dict.settingsModal.conflictAsk}</option>
-              <option value="overwrite">{dict.settingsModal.conflictOverwrite}</option>
-              <option value="skip">{dict.settingsModal.conflictSkip}</option>
-              <option value="rename">{dict.settingsModal.conflictRename}</option>
-              <option value="overwrite_newer">{dict.settingsModal.conflictOverwriteNewer}</option>
-            </select>
+              onChange={(val) => setForm({ ...form, defaultConflictAction: val as ConflictAction })}
+              options={[
+                { value: "ask", label: dict.settingsModal.conflictAsk },
+                { value: "overwrite", label: dict.settingsModal.conflictOverwrite },
+                { value: "skip", label: dict.settingsModal.conflictSkip },
+                { value: "rename", label: dict.settingsModal.conflictRename },
+                { value: "overwrite_newer", label: dict.settingsModal.conflictOverwriteNewer },
+              ]}
+            />
           </label>
 
           <div className="space-y-1.5">
@@ -166,7 +164,7 @@ export const SettingsModal: React.FC = () => {
                   });
                   if (files?.[0]) setForm({ ...form, externalEditorPath: files[0] });
                 }}
-                className="px-3.5 py-2 rounded-lg border text-sm shrink-0 cursor-pointer"
+                className="h-[38px] px-3.5 rounded-lg border text-sm shrink-0 cursor-pointer"
                 style={{ backgroundColor: "var(--bg-subtle)", borderColor: "var(--border-color)" }}
               >
                 {dict.common.browse}
