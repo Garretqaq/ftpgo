@@ -51,7 +51,7 @@
 | 模式 | 更新源 | 信任根 | 安装能力 |
 | :--- | :--- | :--- | :--- |
 | `dev` | 仅本地测试 manifest（`FTPGO_UPDATE_DEV_MANIFEST`） | `FTPGO_UPDATE_DEV_PUBKEY`（仅非 release 生效） | 禁止真实安装 |
-| `validation` | 测试 Release / 本地源 | 编译期 validation 公钥或环境中的测试公钥 | 允许真实测试安装 |
+| `validation` | 测试 Release / 本地源 | 编译期公钥集合 | 允许真实测试安装 |
 | `release` | 固定官方仓库 | 编译期 `productionPublicKeys` | 允许自动安装 |
 
 版本展示：`internal/version.Display()`；`AppService.GetAppInfo().Version` 读取该值，不再出现多处硬编码。

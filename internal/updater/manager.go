@@ -88,7 +88,9 @@ func NewManager(opts ManagerOptions) *Manager {
 	if opts.Ops == nil {
 		opts.Ops = NewPlatformOps(opts.GOOS, OpsOptions{})
 	}
-	if opts.Keys == nil && opts.Mode == version.ModeRelease {
+	if opts.Keys == nil && opts.Mode != version.ModeDev {
+		// Release and validation builds trust the compiled-in key set; only a dev
+		// build may take a test key from the environment.
 		if ring, err := ProductionKeyRing(); err == nil {
 			opts.Keys = ring
 		}

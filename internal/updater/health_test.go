@@ -137,3 +137,32 @@ func TestRespondToPendingHandshakeIgnoresOtherStates(t *testing.T) {
 		t.Fatal("no response file should be written")
 	}
 }
+
+func TestRespondToPendingHandshakeDuringRollback(t *testing.T) {
+	root := t.TempDir()
+	store := NewTransactionStore(root)
+	tx := newTestTx(t, store, TxRollingBack)
+	if _, err := store.Update(tx.ID, func(t *Transaction) error {
+		t.CurrentVersion = "0.2.0"
+		t.TargetVersion = "0.3.0"
+		return nil
+	}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	dir, _ := store.Dir(tx.ID)
+	if err := WriteHandshakeRequest(dir, HandshakeRequest{
+		TransactionID: tx.ID,
+		TargetVersion: "0.2.0",
+		Challenge:     "rollback-chal",
+	}); err != nil {
+		t.Fatalf("write request: %v", err)
+	}
+	answered, err := RespondToPendingHandshake(root, "0.2.0")
+	if err != nil || answered != tx.ID {
+		t.Fatalf("the restored version must answer its handshake, got %q %v", answered, err)
+	}
+	// The new version must not answer a request meant for the restored one.
+	if answered, _ := RespondToPendingHandshake(root, "0.3.0"); answered != "" {
+		t.Fatalf("the new version wrongly answered: %q", answered)
+	}
+}

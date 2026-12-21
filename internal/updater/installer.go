@@ -117,7 +117,7 @@ func CurrentPlatform() PlatformOps { return NewPlatformOps(runtime.GOOS, OpsOpti
 type unsupportedOps struct{ goos string }
 
 func (u *unsupportedOps) Probe(context.Context, Asset, string) (Capability, error) {
-	return unsupportedCapability(CodeInstallNotSupported, "自动更新不支持该平台："+u.goos), nil
+	return unsupportedCapability(CodeInstallNotSupported, "automatic updates are not supported on "+u.goos), nil
 }
 func (u *unsupportedOps) Stage(context.Context, *Transaction, string) (StagedInstall, error) {
 	return StagedInstall{}, newErrorf(CodeInstallNotSupported, "automatic installation is not supported on %s", u.goos)
@@ -152,8 +152,16 @@ func swapInstallation(staged StagedInstall) error {
 	return nil
 }
 
-// restoreInstallation removes a failed installation and puts the backup back.
+// restoreInstallation removes a failed installation and puts the backup back. It
+// is idempotent: a rollback that already ran leaves no backup, and the existing
+// installation is then left untouched so a crash mid-rollback can be retried.
 func restoreInstallation(target, backup string) error {
+	if !fileExists(backup) && !dirExists(backup) {
+		if fileExists(target) || dirExists(target) {
+			return nil
+		}
+		return newErrorf(CodeRollbackFailed, "the previous version is no longer available")
+	}
 	if err := removePath(target); err != nil {
 		return newErrorf(CodePermissionDenied, "cannot clear the failed update").WithCause(err)
 	}
@@ -230,6 +238,12 @@ func copyFile(src, dst string, mode os.FileMode) error {
 		return err
 	}
 	return out.Close()
+}
+
+// dirExists reports whether path exists and is a directory.
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // removePath deletes a path if it exists, ignoring a missing path.

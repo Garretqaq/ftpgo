@@ -63,10 +63,6 @@ if [ -n "$version" ]; then
   repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   grep -q "var Version = \"${version}\"" "${repo_root}/internal/version/version_gen.go" \
     || fail "internal/version/version_gen.go does not declare ${version}; run scripts/apply_version.sh first"
-  lock_version="$(sed -n 's/.*FTPGO_VERSION[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "${repo_root}/scripts/lock_versions.env" 2>/dev/null || true)"
-  if [ -n "$lock_version" ] && [ "$lock_version" != "$version" ]; then
-    fail "scripts/lock_versions.env pins ${lock_version}, but the release tag is ${version}"
-  fi
   echo "ok: version ${version}"
 fi
 

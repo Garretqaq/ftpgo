@@ -395,3 +395,34 @@ func TestDarwinSignatureRequiresDeveloperID(t *testing.T) {
 		})
 	}
 }
+
+func TestRestoreInstallationIsIdempotent(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "FtpGo.app")
+	backup := filepath.Join(root, "backup")
+	makeApp(t, target, "current")
+
+	// No backup yet: the current installation is left alone and no error is
+	// raised, so a retried rollback never deletes the only remaining copy.
+	if err := restoreInstallation(target, backup); err != nil {
+		t.Fatalf("restore without a backup: %v", err)
+	}
+	if !looksLikeAppBundle(target) {
+		t.Fatal("the existing installation must be preserved")
+	}
+
+	if err := os.MkdirAll(filepath.Join(backup, "Contents", "MacOS"), 0o755); err != nil {
+		t.Fatalf("mkdir backup: %v", err)
+	}
+	writeFile(t, filepath.Join(backup, "Contents", "MacOS", "ftpgo"), []byte("old"))
+	if err := restoreInstallation(target, backup); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if appMarker(t, target) != "old" {
+		t.Fatalf("restore left %q", appMarker(t, target))
+	}
+	// Restoring again must not fail: the backup is already consumed.
+	if err := restoreInstallation(target, backup); err != nil {
+		t.Fatalf("second restore: %v", err)
+	}
+}

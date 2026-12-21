@@ -146,7 +146,9 @@ func RespondToPendingHandshake(updateRoot, runningVersion string) (string, error
 	}
 	running, parsed := ParseSemVer(runningVersion)
 	for _, tx := range list {
-		if tx.State != TxPendingHealth {
+		// A new version answers a pending-health request; the restored previous
+		// version answers while a rollback is being verified.
+		if tx.State != TxPendingHealth && tx.State != TxRollingBack {
 			continue
 		}
 		dir := filepath.Join(updateRoot, "tx", tx.ID)

@@ -214,15 +214,18 @@ func (d RunnerDeps) rollback(ctx context.Context, store *TransactionStore, tx *T
 		}
 		return err
 	}
-	if err := d.setState(store, tx, TxRolledBack); err != nil {
-		return err
-	}
+	// The restored version has to prove it starts before the rollback counts.
+	// The transaction stays in TxRollingBack so the restored app answers the
+	// handshake for its own version.
 	if err := d.verifyRestored(ctx, store, tx, dir); err != nil {
 		tx.ErrorCode = CodeManualIntervention
 		tx.ErrorMessage = messageOf(err)
 		if saveErr := d.setState(store, tx, TxManual); saveErr != nil {
 			return saveErr
 		}
+		return err
+	}
+	if err := d.setState(store, tx, TxRolledBack); err != nil {
 		return err
 	}
 	return cause
