@@ -23,6 +23,7 @@ type fakeClient struct {
 	listDelay time.Duration
 	listCalls atomic.Int32
 	pingHits  atomic.Int32
+	caps      model.Capabilities
 }
 
 func (f *fakeClient) Connect(ctx context.Context) error { return nil }
@@ -57,10 +58,17 @@ func (f *fakeClient) List(ctx context.Context, p string) ([]model.Entry, error) 
 func (f *fakeClient) Stat(ctx context.Context, p string) (*model.Entry, error) {
 	return &model.Entry{Name: "x", Path: p}, nil
 }
-func (f *fakeClient) Mkdir(ctx context.Context, p string) error            { return nil }
-func (f *fakeClient) Rename(ctx context.Context, o, n string) error        { return nil }
-func (f *fakeClient) Remove(ctx context.Context, p string, r bool) error { return nil }
+func (f *fakeClient) Mkdir(ctx context.Context, p string) error           { return nil }
+func (f *fakeClient) Rename(ctx context.Context, o, n string) error       { return nil }
+func (f *fakeClient) Remove(ctx context.Context, p string, r bool) error  { return nil }
 func (f *fakeClient) Chmod(ctx context.Context, p string, m uint32) error { return nil }
+
+func (f *fakeClient) Capabilities() model.Capabilities {
+	if f.caps == (model.Capabilities{}) {
+		return model.Capabilities{Chmod: true, DownloadResume: true, UploadResume: true, AtomicRename: true}
+	}
+	return f.caps
+}
 func (f *fakeClient) OpenRead(ctx context.Context, p string, o int64) (io.ReadCloser, error) {
 	return nil, nil
 }
@@ -69,12 +77,19 @@ func (f *fakeClient) OpenWrite(ctx context.Context, p string, o int64) (io.Write
 }
 
 type fakeFactory struct {
-	mu      sync.Mutex
-	clients []*fakeClient
+	mu           sync.Mutex
+	clients      []*fakeClient
+	overrideCaps *model.Capabilities
 }
 
 func (ff *fakeFactory) NewClient(opts protocol.DialOptions) (protocol.Client, error) {
 	c := &fakeClient{
+		caps: func() model.Capabilities {
+			if ff.overrideCaps != nil {
+				return *ff.overrideCaps
+			}
+			return model.Capabilities{Chmod: true, DownloadResume: true, UploadResume: true, AtomicRename: true}
+		}(),
 		entries: map[string][]model.Entry{
 			"/":     {{Name: "srv", Path: "/srv", IsDir: true}},
 			"/srv":  {{Name: "app.conf", Path: "/srv/app.conf"}},
@@ -237,5 +252,34 @@ func TestSessionManager_QueryDir_Cache_And_CancelList(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatalf("QueryDir did not abort promptly on CancelList")
+	}
+}
+
+// TestSessionManager_CapabilitiesGateUnsupportedOperations verifies that the
+// session surface reports adapter capabilities and refuses unsupported chmod
+// instead of delegating to the protocol layer.
+func TestSessionManager_CapabilitiesGateUnsupportedOperations(t *testing.T) {
+	ff := &fakeFactory{overrideCaps: &model.Capabilities{Chmod: false, DownloadResume: true}}
+	mgr := session.NewManager(session.Options{Factory: ff})
+	defer mgr.CloseAll()
+
+	info, err := mgr.Connect(context.Background(), model.SiteConfig{ID: "dav", Name: "DAV", Protocol: model.ProtocolWebDAV, DefaultRemoteDir: "/"}, model.SiteSecrets{})
+	if err != nil {
+		t.Fatalf("Connect failed: %v", err)
+	}
+	if info.Capabilities.Chmod {
+		t.Fatalf("expected Chmod capability to be false, got %+v", info.Capabilities)
+	}
+
+	caps, err := mgr.Capabilities(info.SessionID)
+	if err != nil {
+		t.Fatalf("Capabilities failed: %v", err)
+	}
+	if caps.Chmod || !caps.DownloadResume {
+		t.Fatalf("unexpected capabilities: %+v", caps)
+	}
+
+	if err := mgr.Chmod(context.Background(), info.SessionID, "/a.txt", 0o644); !errors.Is(err, model.ErrUnsupportedOperation) {
+		t.Fatalf("expected ErrUnsupportedOperation from Chmod, got %v", err)
 	}
 }

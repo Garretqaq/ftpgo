@@ -181,6 +181,9 @@ func normalizeSiteDefaults(site model.SiteConfig) model.SiteConfig {
 	if site.Protocol == model.ProtocolFTP {
 		site.FTPSMode = model.FTPSModeNone
 	}
+	if site.Protocol == model.ProtocolWebDAV {
+		site = model.ApplyWebDAVURL(site)
+	}
 	if site.Port <= 0 {
 		site.Port = model.DefaultPort(site.Protocol, site.FTPSMode)
 	}

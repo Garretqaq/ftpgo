@@ -34,6 +34,7 @@ export const SiteModal: React.FC = () => {
   const [envTag, setEnvTag] = useState("");
   const [color, setColor] = useState("#257BFF");
   const [protocol, setProtocol] = useState<ProtocolType>("sftp");
+  const [webdavUrl, setWebdavUrl] = useState("");
   const [host, setHost] = useState("");
   const [port, setPort] = useState("22");
   const [username, setUsername] = useState("");
@@ -77,6 +78,7 @@ export const SiteModal: React.FC = () => {
       setEnvTag(editingSite.envTag || "");
       setColor(editingSite.color || "");
       setProtocol(editingSite.protocol || "sftp");
+      setWebdavUrl(editingSite.webdavUrl || "");
       setHost(editingSite.host || "");
       setPort(String(editingSite.port || (editingSite.protocol === "sftp" ? 22 : 21)));
       setUsername(editingSite.username || "");
@@ -95,6 +97,7 @@ export const SiteModal: React.FC = () => {
           editingSite.defaultLocalDir ||
             (editingSite.defaultRemoteDir && editingSite.defaultRemoteDir !== "/") ||
             editingSite.allowInsecureTls ||
+            editingSite.webdavUrl ||
             editingSite.forceListHidden
         )
       );
@@ -125,6 +128,7 @@ export const SiteModal: React.FC = () => {
       setEnvTag("");
       setColor("#257BFF");
       setProtocol("sftp");
+      setWebdavUrl("");
       setHost("");
       setPort("22");
       setUsername("root");
@@ -159,6 +163,10 @@ export const SiteModal: React.FC = () => {
 
   const handleProtocolChange = (next: ProtocolType) => {
     setProtocol(next);
+    if (next === "webdav") {
+      if (authType !== "password") setAuthType("password");
+      return;
+    }
     if (next === "sftp") {
       setPort("22");
     } else if (next === "ftps") {
@@ -170,15 +178,32 @@ export const SiteModal: React.FC = () => {
     }
   };
 
+  // WebDAV keeps its own canonical URL; host/port stay derived for the shared model.
+  const parseWebdavEndpoint = (raw: string): { host: string; port: number } => {
+    try {
+      const u = new URL(raw.trim());
+      return {
+        host: u.hostname,
+        port: Number(u.port) || (u.protocol === "http:" ? 80 : 443),
+      };
+    } catch {
+      return { host: "", port: 443 };
+    }
+  };
+  const isWebdav = protocol === "webdav";
+  const webdavEndpoint = isWebdav ? parseWebdavEndpoint(webdavUrl) : null;
+  const canSubmit = isWebdav ? Boolean(webdavUrl.trim()) : Boolean(host.trim());
+
   const buildPayload = (): SiteConfig => ({
     id: editingSite?.id || "",
     groupId,
-    name: name.trim() || host.trim(),
+    name: name.trim() || webdavEndpoint?.host || host.trim(),
     color: color || "#257BFF",
     envTag,
     protocol,
-    host: host.trim(),
-    port: Number(port) || (protocol === "sftp" ? 22 : 21),
+    host: webdavEndpoint ? webdavEndpoint.host : host.trim(),
+    port: webdavEndpoint ? webdavEndpoint.port : Number(port) || (protocol === "sftp" ? 22 : 21),
+    webdavUrl: isWebdav ? webdavUrl.trim() : undefined,
     username: username.trim(),
     authType,
     privateKeyPath: privateKeyPath.trim(),
@@ -210,7 +235,7 @@ export const SiteModal: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!host.trim()) return;
+    if (!canSubmit) return;
     setSaving(true);
     setErrorMsg("");
     try {
@@ -262,6 +287,7 @@ export const SiteModal: React.FC = () => {
               { value: "sftp", label: "SFTP (SSH)" },
               { value: "ftp", label: "FTP" },
               { value: "ftps", label: "FTPS (TLS)" },
+              { value: "webdav", label: "WebDAV" },
             ]}
           />
 
@@ -312,31 +338,49 @@ export const SiteModal: React.FC = () => {
             </div>
           </div>
 
-          {/* Row 2: Host + Port */}
-          <div className="grid grid-cols-12 gap-4">
-            <label className="col-span-9 space-y-1.5 block">
+          {/* Row 2: Host + Port, or the canonical WebDAV URL */}
+          {isWebdav ? (
+            <label className="space-y-1.5 block">
               <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
-                {dict.siteModal.host}
+                {dict.siteModal.webdavUrl}
               </span>
               <input
                 required
-                value={host}
-                onChange={(e) => setHost(e.target.value)}
-                placeholder="192.168.1.10 / example.com"
+                value={webdavUrl}
+                onChange={(e) => setWebdavUrl(e.target.value)}
+                placeholder="https://cloud.example.com/remote.php/dav/files/alice/"
                 className={inputCls}
               />
-            </label>
-            <label className="col-span-3 space-y-1.5 block">
-              <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
-                {dict.siteModal.port}
+              <span className="text-[11px] block" style={{ color: "var(--text-muted)" }}>
+                {dict.siteModal.webdavUrlHint}
               </span>
-              <input
-                value={port}
-                onChange={(e) => setPort(e.target.value)}
-                className={`${inputCls} tabular-nums`}
-              />
             </label>
-          </div>
+          ) : (
+            <div className="grid grid-cols-12 gap-4">
+              <label className="col-span-9 space-y-1.5 block">
+                <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                  {dict.siteModal.host}
+                </span>
+                <input
+                  required
+                  value={host}
+                  onChange={(e) => setHost(e.target.value)}
+                  placeholder="192.168.1.10 / example.com"
+                  className={inputCls}
+                />
+              </label>
+              <label className="col-span-3 space-y-1.5 block">
+                <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                  {dict.siteModal.port}
+                </span>
+                <input
+                  value={port}
+                  onChange={(e) => setPort(e.target.value)}
+                  className={`${inputCls} tabular-nums`}
+                />
+              </label>
+            </div>
+          )}
 
           {/* Row 3: User + Auth/Charset + Password */}
           <div className="grid grid-cols-12 gap-4">
@@ -351,30 +395,46 @@ export const SiteModal: React.FC = () => {
               />
             </label>
             <div className="col-span-4 space-y-1.5">
-              <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
-                {protocol === "sftp" ? dict.siteModal.authType : dict.siteModal.charset}
-              </span>
-              {protocol === "sftp" ? (
-                <Select
-                  size="lg"
-                  value={authType}
-                  onChange={(val) => setAuthType(val as AuthType)}
-                  options={[
-                    { value: "password", label: dict.siteModal.authPassword },
-                    { value: "private_key", label: dict.siteModal.authPrivateKey },
-                    { value: "ssh_agent", label: dict.siteModal.authAgent },
-                  ]}
-                />
+              {isWebdav ? (
+                <>
+                  <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                    {dict.siteModal.authType}
+                  </span>
+                  <div
+                    className="ftpgo-input w-full h-9 px-3 rounded-lg flex items-center text-[13px]"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {dict.siteModal.authBasicDigest}
+                  </div>
+                </>
               ) : (
-                <Select
-                  size="lg"
-                  value={charset}
-                  onChange={(val) => setCharset(val as Charset)}
-                  options={[
-                    { value: "utf-8", label: "UTF-8" },
-                    { value: "gbk", label: "GBK / GB18030" },
-                  ]}
-                />
+                <>
+                  <span className="font-medium text-xs block" style={{ color: "var(--text-secondary)" }}>
+                    {protocol === "sftp" ? dict.siteModal.authType : dict.siteModal.charset}
+                  </span>
+                  {protocol === "sftp" ? (
+                    <Select
+                      size="lg"
+                      value={authType}
+                      onChange={(val) => setAuthType(val as AuthType)}
+                      options={[
+                        { value: "password", label: dict.siteModal.authPassword },
+                        { value: "private_key", label: dict.siteModal.authPrivateKey },
+                        { value: "ssh_agent", label: dict.siteModal.authAgent },
+                      ]}
+                    />
+                  ) : (
+                    <Select
+                      size="lg"
+                      value={charset}
+                      onChange={(val) => setCharset(val as Charset)}
+                      options={[
+                        { value: "utf-8", label: "UTF-8" },
+                        { value: "gbk", label: "GBK / GB18030" },
+                      ]}
+                    />
+                  )}
+                </>
               )}
             </div>
             <div className="col-span-4 space-y-1.5">
@@ -575,7 +635,7 @@ export const SiteModal: React.FC = () => {
                   </label>
                 </div>
 
-                {protocol === "ftps" && (
+                {(protocol === "ftps" || protocol === "webdav") && (
                   <div className="flex items-center justify-between">
                     <span className="text-xs">{dict.siteModal.allowInsecureTls}</span>
                     <Switch checked={allowInsecureTls} onChange={setAllowInsecureTls} />
@@ -612,7 +672,7 @@ export const SiteModal: React.FC = () => {
         >
           <button
             type="button"
-            disabled={testing || !host.trim()}
+            disabled={testing || !canSubmit}
             onClick={() => void handleTest()}
             className="ftpgo-btn-secondary px-4 py-2 rounded-lg font-medium cursor-pointer disabled:opacity-50"
           >
@@ -628,7 +688,7 @@ export const SiteModal: React.FC = () => {
             </button>
             <button
               type="submit"
-              disabled={saving || !host.trim()}
+              disabled={saving || !canSubmit}
               className="ftpgo-btn-ink px-5 py-2 rounded-lg font-medium cursor-pointer disabled:opacity-50"
             >
               {dict.common.save}

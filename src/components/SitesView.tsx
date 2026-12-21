@@ -89,6 +89,16 @@ export const SitesView: React.FC = () => {
       setQuickBarOpen(true);
       return;
     }
+    // webdav:// and webdavs:// are quick-connect aliases for http(s) WebDAV URLs.
+    const dav = raw.match(/^(webdavs?):\/\/(.+)$/i);
+    if (dav) {
+      const scheme = dav[1]?.toLowerCase() === "webdavs" ? "https" : "http";
+      setQProto("webdav");
+      setQHost(`${scheme}://${dav[2] ?? ""}`);
+      setQPort(scheme === "https" ? "443" : "80");
+      setQuickBarOpen(true);
+      return;
+    }
     const m = raw.match(/^(?:(sftp|ftps|ftp):\/\/)?(?:([^@\s]+)@)?([^:\s/]+)(?::(\d+))?/i);
     if (m && m[3]) {
       const proto = (m[1]?.toLowerCase() as ProtocolType) || (protoFilter !== "all" ? (protoFilter as ProtocolType) : "sftp");
@@ -107,16 +117,32 @@ export const SitesView: React.FC = () => {
     if (!qHost.trim()) return;
     setQLoading(true);
     try {
+      const isDav = qProto === "webdav";
+      let host = qHost.trim();
+      let port = Number(qPort) || (qProto === "sftp" ? 22 : 21);
+      let webdavUrl: string | undefined;
+      if (isDav) {
+        webdavUrl = /^https?:\/\//i.test(host) ? host : `https://${host}`;
+        try {
+          const parsed = new URL(webdavUrl);
+          host = parsed.hostname;
+          port = Number(parsed.port) || (parsed.protocol === "http:" ? 80 : 443);
+        } catch {
+          // Keep the raw text; the backend reports a clear URL validation error.
+          host = qHost.trim();
+        }
+      }
       await quickConnectInTab(
         {
           id: "",
           groupId: "",
-          name: qHost.trim(),
+          name: host,
           color: "#257BFF",
           envTag: "",
           protocol: qProto,
-          host: qHost.trim(),
-          port: Number(qPort) || (qProto === "sftp" ? 22 : 21),
+          host,
+          port,
+          webdavUrl,
           username: qUser.trim(),
           authType: "password",
           privateKeyPath: "",
@@ -221,6 +247,8 @@ export const SitesView: React.FC = () => {
         ? "bg-blue-500/12 text-blue-600 dark:text-blue-400"
         : proto === "ftps"
         ? "bg-amber-500/12 text-amber-600 dark:text-amber-400"
+        : proto === "webdav"
+        ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
         : "bg-slate-500/12 text-slate-600 dark:text-slate-300";
     return <span className={`px-2 py-0.5 rounded-md font-mono text-[11px] font-semibold ${cls}`}>{upper}</span>;
   };
@@ -285,6 +313,7 @@ export const SitesView: React.FC = () => {
                 { value: "sftp", label: "SFTP" },
                 { value: "ftp", label: "FTP" },
                 { value: "ftps", label: "FTPS" },
+                { value: "webdav", label: "WebDAV" },
               ]}
             />
           </div>
@@ -342,28 +371,34 @@ export const SitesView: React.FC = () => {
                 onChange={(v) => {
                   const p = v as ProtocolType;
                   setQProto(p);
-                  setQPort(p === "sftp" ? "22" : "21");
+                  setQPort(p === "sftp" ? "22" : p === "webdav" ? "443" : "21");
+                  if (p === "webdav" && !/^https?:\/\//i.test(qHost)) {
+                    setQHost(qHost ? `https://${qHost.replace(/^webdavs?:\/\//i, "")}` : "");
+                  }
                 }}
                 options={[
                   { value: "sftp", label: "SFTP" },
                   { value: "ftp", label: "FTP" },
                   { value: "ftps", label: "FTPS" },
+                  { value: "webdav", label: "WebDAV" },
                 ]}
               />
             </div>
             <input
               value={qHost}
               onChange={(e) => setQHost(e.target.value)}
-              placeholder={dict.topBar.host}
+              placeholder={qProto === "webdav" ? "https://example.com/remote.php/dav/files/user/" : dict.topBar.host}
               className="ftpgo-input flex-1 min-w-[160px] h-7 px-2.5 rounded-md outline-none"
               required
             />
-            <input
-              value={qPort}
-              onChange={(e) => setQPort(e.target.value)}
-              placeholder={dict.topBar.port}
-              className="ftpgo-input w-16 h-7 px-2 rounded-md outline-none text-center tabular-nums"
-            />
+            {qProto !== "webdav" && (
+              <input
+                value={qPort}
+                onChange={(e) => setQPort(e.target.value)}
+                placeholder={dict.topBar.port}
+                className="ftpgo-input w-16 h-7 px-2 rounded-md outline-none text-center tabular-nums"
+              />
+            )}
             <input
               value={qUser}
               onChange={(e) => setQUser(e.target.value)}

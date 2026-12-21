@@ -2,15 +2,19 @@ package model
 
 import (
 	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 )
 
 type ProtocolType string
 
 const (
-	ProtocolFTP  ProtocolType = "ftp"
-	ProtocolFTPS ProtocolType = "ftps"
-	ProtocolSFTP ProtocolType = "sftp"
+	ProtocolFTP    ProtocolType = "ftp"
+	ProtocolFTPS   ProtocolType = "ftps"
+	ProtocolSFTP   ProtocolType = "sftp"
+	ProtocolWebDAV ProtocolType = "webdav"
 )
 
 type FTPSMode string
@@ -42,7 +46,9 @@ type SiteGroup struct {
 	SortOrder int    `json:"sortOrder"`
 }
 
-// SiteConfig stores non-sensitive site metadata. Plaintext secrets are never persisted here.
+// SiteConfig stores non-sensitive site metadata. Plaintext secrets are never
+// persisted here. WebDAVURL is the canonical WebDAV base URL; Host/Port are
+// derived from it and kept so the rest of the app can use one site model.
 type SiteConfig struct {
 	ID               string       `json:"id"`
 	GroupID          string       `json:"groupId"`
@@ -52,6 +58,7 @@ type SiteConfig struct {
 	Protocol         ProtocolType `json:"protocol"`
 	Host             string       `json:"host"`
 	Port             int          `json:"port"`
+	WebDAVURL        string       `json:"webdavUrl,omitempty"`
 	Username         string       `json:"username"`
 	AuthType         AuthType     `json:"authType"`
 	PrivateKeyPath   string       `json:"privateKeyPath"`
@@ -225,10 +232,89 @@ type SaveTextResult struct {
 	ModTime time.Time `json:"modTime"`
 }
 
+// NormalizeWebDAVURL validates and canonicalises a WebDAV base URL. The result
+// always uses a lowercase scheme, has no credentials/query/fragment, and ends
+// with a slash so relative path joins stay inside the configured root.
+func NormalizeWebDAVURL(raw string) (*url.URL, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, errWebDAVURLRequired
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return nil, errWebDAVURLInvalid
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return nil, errWebDAVURLInvalid
+	}
+	if u.Hostname() == "" {
+		return nil, errWebDAVURLInvalid
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
+	u.RawPath = ""
+	if u.Path == "" {
+		u.Path = "/"
+	}
+	if !strings.HasSuffix(u.Path, "/") {
+		u.Path += "/"
+	}
+	return u, nil
+}
+
+var (
+	errWebDAVURLRequired = fmt.Errorf("webdav url is empty")
+	errWebDAVURLInvalid  = fmt.Errorf("webdav url must be an absolute http:// or https:// url")
+)
+
+// WebDAVURLRequiredError reports a missing WebDAV URL.
+func WebDAVURLRequiredError() error { return errWebDAVURLRequired }
+
+// WebDAVURLInvalidError reports a malformed WebDAV URL.
+func WebDAVURLInvalidError() error { return errWebDAVURLInvalid }
+
+// ApplyWebDAVURL fills Host/Port from WebDAVURL for the webdav protocol so the
+// rest of the app can keep using the shared site model.
+func ApplyWebDAVURL(site SiteConfig) SiteConfig {
+	if site.Protocol != ProtocolWebDAV {
+		return site
+	}
+	site.FTPSMode = FTPSModeNone
+	u, err := NormalizeWebDAVURL(site.WebDAVURL)
+	if err != nil {
+		return site
+	}
+	site.WebDAVURL = u.String()
+	site.Host = u.Hostname()
+	if portStr := u.Port(); portStr != "" {
+		if p, convErr := strconv.Atoi(portStr); convErr == nil {
+			site.Port = p
+		}
+	} else if u.Scheme == "http" {
+		site.Port = 80
+	} else {
+		site.Port = 443
+	}
+	return site
+}
+
+// Capabilities describes protocol-level guarantees for a client adapter. It is a
+// stable adapter declaration, not the result of probing a single request.
+type Capabilities struct {
+	Chmod          bool `json:"chmod"`
+	DownloadResume bool `json:"downloadResume"`
+	UploadResume   bool `json:"uploadResume"`
+	AtomicRename   bool `json:"atomicRename"`
+}
+
 func DefaultPort(proto ProtocolType, ftps FTPSMode) int {
 	switch proto {
 	case ProtocolSFTP:
 		return 22
+	case ProtocolWebDAV:
+		return 443
 	case ProtocolFTPS:
 		if ftps == FTPSModeImplicit {
 			return 990
@@ -259,10 +345,42 @@ type AppSettings struct {
 }
 
 // AppError provides structured error codes for i18n mapping alongside raw details.
+// It may wrap one of the unified sentinel errors so callers can classify it with
+// errors.Is while the UI still maps Code to a localized message.
 type AppError struct {
 	Code       string            `json:"code"`
 	Params     map[string]string `json:"params,omitempty"`
 	RawMessage string            `json:"rawMessage"`
+	cause      error
+}
+
+// Unwrap exposes the classified sentinel error for errors.Is/errors.As.
+func (e *AppError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.cause
+}
+
+// WithCause attaches a classified sentinel error to the application error.
+func (e *AppError) WithCause(cause error) *AppError {
+	if e != nil {
+		e.cause = cause
+	}
+	return e
+}
+
+// WithParam records a safe, non-sensitive diagnostic value (for example a
+// protocol name or HTTP status code) for logging and tests.
+func (e *AppError) WithParam(key, value string) *AppError {
+	if e == nil {
+		return e
+	}
+	if e.Params == nil {
+		e.Params = map[string]string{}
+	}
+	e.Params[key] = value
+	return e
 }
 
 func (e *AppError) Error() string {
@@ -277,6 +395,16 @@ func (e *AppError) Error() string {
 
 func NewAppError(code, raw string) *AppError {
 	return &AppError{Code: code, RawMessage: raw}
+}
+
+// NewClassifiedError builds an AppError that classifies as the given sentinel.
+func NewClassifiedError(code, raw string, cause error) *AppError {
+	return &AppError{Code: code, RawMessage: raw, cause: cause}
+}
+
+// UnsupportedError builds an AppError classified as ErrUnsupportedOperation.
+func UnsupportedError(code, raw string) *AppError {
+	return NewClassifiedError(code, raw, ErrUnsupportedOperation)
 }
 
 type RemoteDirQuery struct {

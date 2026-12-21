@@ -48,6 +48,10 @@ type memClient struct {
 func (c *memClient) Connect(context.Context) error { return nil }
 func (c *memClient) Close() error                  { return nil }
 func (c *memClient) Ping(context.Context) error    { return nil }
+
+func (c *memClient) Capabilities() model.Capabilities {
+	return model.Capabilities{Chmod: true, DownloadResume: true, UploadResume: true, AtomicRename: true}
+}
 func (c *memClient) List(_ context.Context, remotePath string) ([]model.Entry, error) {
 	c.fs.mu.Lock()
 	defer c.fs.mu.Unlock()
@@ -93,8 +97,8 @@ func (c *memClient) Mkdir(_ context.Context, remotePath string) error {
 	c.fs.dirs[remotePath] = true
 	return nil
 }
-func (c *memClient) Rename(_ context.Context, o, n string) error        { return nil }
-func (c *memClient) Remove(_ context.Context, p string, r bool) error { return nil }
+func (c *memClient) Rename(_ context.Context, o, n string) error       { return nil }
+func (c *memClient) Remove(_ context.Context, p string, r bool) error  { return nil }
 func (c *memClient) Chmod(_ context.Context, p string, m uint32) error { return nil }
 
 type memReadCloser struct {

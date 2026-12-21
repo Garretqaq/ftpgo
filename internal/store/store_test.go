@@ -207,3 +207,42 @@ func TestSettingsStore_DefaultsAndPersistence(t *testing.T) {
 	}
 }
 
+func TestSiteStore_WebDAVURLNormalization(t *testing.T) {
+	dir := t.TempDir()
+	s := store.NewSiteStore(dir)
+
+	saved, err := s.SaveSite(model.SiteConfig{
+		Name:      "Cloud DAV",
+		Protocol:  model.ProtocolWebDAV,
+		WebDAVURL: "  HTTPS://cloud.example.com/remote.php/dav/files/alice  ",
+		Username:  "alice",
+	}, model.SiteSecrets{Password: "dav-secret"})
+	if err != nil {
+		t.Fatalf("SaveSite failed: %v", err)
+	}
+	if saved.WebDAVURL != "https://cloud.example.com/remote.php/dav/files/alice/" {
+		t.Fatalf("unexpected canonical URL: %q", saved.WebDAVURL)
+	}
+	if saved.Host != "cloud.example.com" || saved.Port != 443 {
+		t.Fatalf("expected host/port derived from URL, got %s:%d", saved.Host, saved.Port)
+	}
+	if saved.FTPSMode != model.FTPSModeNone {
+		t.Fatalf("expected FTPS mode cleared for WebDAV, got %q", saved.FTPSMode)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "sites.json"))
+	if err != nil {
+		t.Fatalf("read sites.json: %v", err)
+	}
+	if strings.Contains(string(raw), "dav-secret") {
+		t.Fatalf("sites.json must not contain the WebDAV password")
+	}
+
+	_, sites, err := s.ListAll()
+	if err != nil || len(sites) != 1 {
+		t.Fatalf("ListAll mismatch: %v %d", err, len(sites))
+	}
+	if sites[0].WebDAVURL == "" {
+		t.Fatalf("expected WebDAVURL to round-trip through sites.json")
+	}
+}

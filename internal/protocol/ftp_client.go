@@ -524,7 +524,7 @@ func (c *FTPClient) Stat(ctx context.Context, remotePath string) (*model.Entry, 
 }
 
 func osErrNotExist(p string) error {
-	return fmt.Errorf("remote path does not exist: %s", p)
+	return model.NewClassifiedError("REMOTE_NOT_FOUND", fmt.Sprintf("remote path does not exist: %s", p), model.ErrNotFound)
 }
 
 func (c *FTPClient) isKnownDir(p string) bool {
@@ -658,7 +658,18 @@ func (c *FTPClient) Remove(ctx context.Context, remotePath string, recursive boo
 }
 
 func (c *FTPClient) Chmod(ctx context.Context, remotePath string, mode uint32) error {
-	return model.NewAppError("CHMOD_UNSUPPORTED_FTP", "SITE CHMOD is not supported on this FTP connection")
+	return model.UnsupportedError("CHMOD_UNSUPPORTED", "SITE CHMOD is not supported on this FTP connection").WithParam("protocol", string(c.opts.Site.Protocol))
+}
+
+// Capabilities describes FTP/FTPS guarantees: REST based resume in both
+// directions, RNFR/RNTO rename, and no permission-bit support.
+func (c *FTPClient) Capabilities() model.Capabilities {
+	return model.Capabilities{
+		Chmod:          false,
+		DownloadResume: true,
+		UploadResume:   true,
+		AtomicRename:   true,
+	}
 }
 
 func (c *FTPClient) OpenRead(ctx context.Context, remotePath string, offset int64) (io.ReadCloser, error) {

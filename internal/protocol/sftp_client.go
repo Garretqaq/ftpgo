@@ -259,6 +259,16 @@ func (c *SFTPClient) Ping(ctx context.Context) error {
 	return err
 }
 
+// Capabilities describes SFTP guarantees: chmod, seek based resume, and POSIX rename.
+func (c *SFTPClient) Capabilities() model.Capabilities {
+	return model.Capabilities{
+		Chmod:          true,
+		DownloadResume: true,
+		UploadResume:   true,
+		AtomicRename:   true,
+	}
+}
+
 func (c *SFTPClient) encode(p string) string { return EncodePath(p, c.opts.Site.Charset) }
 func (c *SFTPClient) decode(p string) string { return DecodePath(p, c.opts.Site.Charset) }
 
@@ -283,7 +293,7 @@ func (c *SFTPClient) ListWithProgress(ctx context.Context, remotePath string, on
 	}
 	infos, err := sc.ReadDir(c.encode(remotePath))
 	if err != nil {
-		return nil, err
+		return nil, classifyError(err)
 	}
 
 	type sortItem struct {
@@ -348,7 +358,7 @@ func (c *SFTPClient) Stat(ctx context.Context, remotePath string) (*model.Entry,
 	}
 	info, err := sc.Stat(c.encode(remotePath))
 	if err != nil {
-		return nil, err
+		return nil, classifyError(err)
 	}
 	return &model.Entry{
 		Name:    path.Base(remotePath),
@@ -366,7 +376,7 @@ func (c *SFTPClient) Mkdir(ctx context.Context, remotePath string) error {
 		return err
 	}
 	c.log(model.LogCommand, "MKDIR "+remotePath)
-	return sc.MkdirAll(c.encode(remotePath))
+	return classifyError(sc.MkdirAll(c.encode(remotePath)))
 }
 
 func (c *SFTPClient) Rename(ctx context.Context, oldPath, newPath string) error {
@@ -375,7 +385,7 @@ func (c *SFTPClient) Rename(ctx context.Context, oldPath, newPath string) error 
 		return err
 	}
 	c.log(model.LogCommand, fmt.Sprintf("RENAME %s -> %s", oldPath, newPath))
-	return sc.Rename(c.encode(oldPath), c.encode(newPath))
+	return classifyError(sc.Rename(c.encode(oldPath), c.encode(newPath)))
 }
 
 func (c *SFTPClient) Remove(ctx context.Context, remotePath string, recursive bool) error {
@@ -387,14 +397,14 @@ func (c *SFTPClient) Remove(ctx context.Context, remotePath string, recursive bo
 	enc := c.encode(remotePath)
 	info, err := sc.Lstat(enc)
 	if err != nil {
-		return err
+		return classifyError(err)
 	}
 	if !info.IsDir() || !recursive {
-		return sc.Remove(enc)
+		return classifyError(sc.Remove(enc))
 	}
 	entries, err := sc.ReadDir(enc)
 	if err != nil {
-		return err
+		return classifyError(err)
 	}
 	for _, entry := range entries {
 		child := path.Join(remotePath, c.decode(entry.Name()))
@@ -411,7 +421,7 @@ func (c *SFTPClient) Chmod(ctx context.Context, remotePath string, mode uint32) 
 		return err
 	}
 	c.log(model.LogCommand, fmt.Sprintf("CHMOD %04o %s", mode, remotePath))
-	return sc.Chmod(c.encode(remotePath), os.FileMode(mode))
+	return classifyError(sc.Chmod(c.encode(remotePath), os.FileMode(mode)))
 }
 
 func (c *SFTPClient) OpenRead(ctx context.Context, remotePath string, offset int64) (io.ReadCloser, error) {
@@ -421,7 +431,7 @@ func (c *SFTPClient) OpenRead(ctx context.Context, remotePath string, offset int
 	}
 	f, err := sc.Open(c.encode(remotePath))
 	if err != nil {
-		return nil, err
+		return nil, classifyError(err)
 	}
 	if offset > 0 {
 		if _, err := f.Seek(offset, io.SeekStart); err != nil {
@@ -449,7 +459,7 @@ func (c *SFTPClient) OpenWrite(ctx context.Context, remotePath string, offset in
 	}
 	f, err := sc.OpenFile(enc, flags)
 	if err != nil {
-		return nil, err
+		return nil, classifyError(err)
 	}
 	if offset > 0 {
 		if _, err := f.Seek(offset, io.SeekStart); err != nil {

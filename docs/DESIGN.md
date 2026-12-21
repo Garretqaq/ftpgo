@@ -14,7 +14,7 @@
 
 | 决策维度 | 最终确认方案 | 核心理由与边界 |
 | :--- | :--- | :--- |
-| **传输协议** | **FTP + FTPS（显式/隐式 TLS）+ SFTP（SSH）** | 覆盖大众 95% 以上文件传输场景，兼容密码与 SSH 私钥认证 |
+| **传输协议** | **FTP + FTPS（显式/隐式 TLS）+ SFTP（SSH）+ WebDAV（HTTP/HTTPS）** | 统一 `protocol.Client` 契约，覆盖传统文件服务器与网盘/自建 WebDAV 场景 |
 | **框架与 UI 路径** | **MyGo Web 前端模式（React + TypeScript + Tailwind CSS + Vite）** | 复杂文件表格、多选、右键菜单、拖拽与主题系统成熟，同时复用 `mygo generate` 生成的类型安全 TS 绑定 |
 | **主界面布局** | **现代双栏 + 可折叠连接侧边栏 + 顶部多连接标签页 + 底部可折叠传输队列/日志** | 支持一键切换纯远程单栏；兼顾左右对照互传与现代清爽观感 |
 | **配置与凭证存储** | **站点元数据本地 JSON + 密码/私钥口令存系统原生钥匙串** | 支持分组、颜色标签、环境标记、默认目录与脱敏配置导入导出 |
@@ -28,7 +28,7 @@
 
 为确保第一版交付聚焦稳定与流畅，以下能力明确**不纳入第一版实现范围**，在架构上保留扩展点，留待后续版本迭代：
 
-1. **非 FTP/SFTP 协议**：暂不支持 S3 / OSS / COS / WebDAV / Google Drive 等对象存储与网盘协议。
+1. **对象存储协议**：暂不支持 S3 / OSS / COS / Google Drive 等对象存储协议（WebDAV 已纳入支持范围）。
 2. **企业网络隧道**：暂不内置 SOCKS5 / HTTP 代理以及 SFTP 跳板机（Jump Host / Bastion）。
 3. **高级传输功能**：暂不含目录差异对比同步（Compare & Sync）、全局/单任务限速、定时任务调度。
 4. **后台托盘驻留**：第一版关闭主窗口即退出（若有未完成传输任务会弹窗二次确认），暂不提供系统托盘常驻与后台保活。
@@ -277,10 +277,19 @@ type Entry struct {
     Mode    string    `json:"mode"` // 如 "0755"
 }
 
+// Capabilities 是协议级保证的静态声明，不是单次请求的探测结果。
+type Capabilities struct {
+    Chmod          bool `json:"chmod"`
+    DownloadResume bool `json:"downloadResume"`
+    UploadResume   bool `json:"uploadResume"`
+    AtomicRename   bool `json:"atomicRename"`
+}
+
 type Client interface {
     Connect(ctx context.Context) error
     Close() error
     Ping(ctx context.Context) error
+    Capabilities() Capabilities
 
     List(ctx context.Context, remotePath string) ([]Entry, error)
     Stat(ctx context.Context, remotePath string) (*Entry, error)
@@ -303,6 +312,7 @@ type Client interface {
   - **数据连接模式**：默认被动模式（PASV），可按站点切换为主动模式（PORT）。
   - **编码转换**：支持 `UTF-8`（默认）与 `GBK/GB18030` 切换，在路径编码、目录列表解析与文件名展示层统一双向转码。
   - **日志钩子**：拦截控制通道指令与状态码，脱敏 `PASS` 参数后推送到命令日志。
+- **WebDAV 适配器**：详见 §5.6。
 - **SFTP 适配器**：
   - **认证方式**：支持密码认证、SSH 私钥文件（支持带口令或不带口令，兼容 OpenSSH / RSA / Ed25519 / ECDSA）、系统 `ssh-agent` 认证。
   - **主机指纹校验（TOFU）**：首次连接未知主机时，暂停握手并通过事件弹窗向用户展示主机、端口、密钥算法与 SHA256 指纹；用户确认信任后持久化写入应用私有的 `known_hosts` 文件。若后续服务端指纹发生变化，发出高危变更告警并阻断连接，防止中间人攻击。
@@ -421,3 +431,73 @@ type Client interface {
   3. 完善浅色/深色/跟随系统三态主题、中英文双语切换、macOS/Windows 原生菜单与全套快捷键。
   4. 完善单元测试与集成测试，执行 `go tool mygo build` 完成 macOS（arm64/amd64）与 Windows（amd64）安装包构建与真机冒烟验证。
 - **验收标准**：内置与外部编辑回传顺畅无临时文件残留；主题/语言实时切换无错位；macOS 与 Windows 打包产物图标、连接、传输全链路验收通过。
+
+---
+
+## 5.6 统一协议契约与 WebDAV 适配
+
+本节记录一次性的架构决策，后续新增协议应直接复用，不再重复设计。
+
+### 5.6.1 统一契约
+
+- `protocol.Client` 是**唯一**的远程文件系统抽象；会话层、传输层、连接池都不感知具体协议，也不出现 `protocol == "sftp"` 之类的能力判断。
+- `Capabilities()` 是接口的正式方法，代表**协议级保证**：单次服务端拒绝不能让能力声明永久变化，服务端差异通过错误返回。
+- 所有可能阻塞的操作（含 `Connect`）都接收 `context.Context`，取消信号从 IPC → Service → Session/Transfer → 适配器 → 网络请求全程贯通；前端 TypeScript API 不暴露 `context.Context`。
+- 读写流契约：`OpenRead/OpenWrite` 返回的流在 `Close` 时释放底层资源；上下文取消后必须尽快返回取消错误；适配器不得把整个文件缓冲到内存。
+- `offset` 语义固定：`OpenRead(path, offset)` 从指定字节读，`OpenWrite(path, offset)` 从指定字节续写；不支持的能力必须返回 `ErrUnsupportedOperation`，**禁止**伪装成从头写入成功。
+
+| 适配器 | `Chmod` | `DownloadResume` | `UploadResume` | `AtomicRename` |
+| :--- | :--- | :--- | :--- | :--- |
+| FTP / FTPS | 否 | 是（`REST`） | 是（`REST` + `STOR`） | 是（`RNFR`/`RNTO`） |
+| SFTP | 是 | 是 | 是 | 是 |
+| WebDAV | 否 | 是（`Range` + `206` 确认） | 否 | 是（`MOVE`） |
+
+### 5.6.2 统一错误分类
+
+`internal/model/errors.go` 定义可 `errors.Is` 判定的哨兵错误，`AppError` 通过 `Unwrap()` 同时保留 i18n 错误码：
+
+```go
+errors.Is(err, model.ErrUnsupportedOperation)
+errors.Is(err, model.ErrAuthentication)
+errors.Is(err, model.ErrPermissionDenied)
+errors.Is(err, model.ErrNotFound)
+errors.Is(err, model.ErrConflict)
+errors.Is(err, model.ErrLocked)
+errors.Is(err, model.ErrTimeout)
+errors.Is(err, context.Canceled)
+```
+
+上层按分类展示本地化文案，日志只记录协议、操作与状态码，不记录 URL 查询串、响应体或认证头。
+
+### 5.6.3 连接池与取消
+
+- 借用、健康检查、操作执行与归还共享同一个上下文；操作被取消或客户端状态不确定时，连接直接销毁而不放回复用池。
+- WebDAV 的 `Close()` 关闭空闲 HTTP 连接；已关闭实例不会再被复用。
+
+### 5.6.4 WebDAV 适配边界
+
+- **配置**：站点新增非敏感字段 `WebDAVURL`（完整基础 URL）。`Host`/`Port` 由该 URL 派生，仅用于兼容公共站点模型；旧 FTP/FTPS/SFTP 配置完全不变。
+- **连接探测**：`Connect(ctx)` 执行一次只读 `PROPFIND Depth: 0`。只有 `207 Multi-Status` 且 XML 有效才算连接成功；普通 `200` 页面、`405/501` 分别报「非 WebDAV」「不支持」。
+- **认证**：HTTPS 下按服务端 `WWW-Authenticate` 挑战自动协商 Basic / Digest（`github.com/icholy/digest`），单个请求最多重试一次；认证成功后仅在**同一主机**内复用，跨主机重定向不携带凭据。`http://` 只允许匿名访问，填写用户名或密码时直接拒绝连接（`AllowInsecureTLS` 只表达跳过证书校验，不表达允许明文凭据）。
+- **TLS**：默认严格校验证书；仅站点级「允许自签名证书」开关可跳过。
+- **路径边界**：客户端路径始终相对基础 URL 根部；`path.Clean` 归一化，`href` 与重定向都必须落在根路径内，否则忽略或拒绝。
+- **能力映射**：`PROPFIND` → 列表/元数据，`GET`（可选 `Range`）→ 下载，`PUT` → 上传，`MKCOL` → 建目录，`DELETE` → 删除，`MOVE`（`Overwrite: F`）→ 重命名；不实现 `LOCK/UNLOCK`，`Chmod` 返回 `ErrUnsupportedOperation`。
+- **XML 安全**：识别 `{DAV:}` 命名空间而不依赖 `d:` 前缀；限制响应总字节数（8 MiB）、成员数量与嵌套深度；`encoding/xml` 不解析外部实体。
+- **写入策略**：默认直接 `PUT`；上传续传一律拒绝；重命名默认不覆盖目标（`412` → `ErrConflict`）。
+
+### 5.6.5 测试分层
+
+| 层次 | 位置 | 覆盖内容 |
+| :--- | :--- | :--- |
+| 统一契约测试 | `internal/protocol/client_contract_test.go` | 同一组断言跑 FTP / SFTP / WebDAV：能力声明、增删改查、offset 语义、不支持操作 |
+| 协议专属测试 | `internal/protocol/*_test.go` | GBK、FTPS 自签名、TOFU 指纹、WebDAV XML/认证/重定向/路径越界 |
+| 上层集成测试 | `internal/session`、`internal/transfer`、`internal/store`、`internal/service` | 会话隔离、断线重连、能力驱动的操作拦截、配置规范化 |
+
+### 5.6.6 新增协议的扩展步骤
+
+1. 在 `model` 增加 `ProtocolType` 常量，并在 `DefaultPort`、`SiteConfig` 中登记协议专用非敏感字段。
+2. 新建 `internal/protocol/<proto>_client.go`，实现 `Client` 全部方法与 `Capabilities()`；不支持的能力返回 `ErrUnsupportedOperation`。
+3. 在 `DefaultFactory.NewClient` 注册；为站点配置增加 `normalizeSiteDefaults` 归一化。
+4. 复用 `model` 的哨兵错误做分类，映射状态码/错误码，禁止把凭据写入日志或配置。
+5. 在 `internal/protocol/client_contract_test.go` 增加一个 case，并补充协议专属测试。
+6. 前端只通过 `Capabilities()` 控制功能可见性；协议名判断仅保留在协议选择、图标和专属配置区域。

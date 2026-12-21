@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"ftpgo/internal/model"
@@ -30,6 +31,17 @@ func (s *SiteService) ListSites() (SiteBundle, error) {
 }
 
 func (s *SiteService) SaveSite(site model.SiteConfig, secrets model.SiteSecrets) (model.SiteConfig, error) {
+	if site.Protocol == model.ProtocolWebDAV {
+		// Reject malformed WebDAV URLs at save time instead of on first connect.
+		if _, err := model.NormalizeWebDAVURL(site.WebDAVURL); err != nil {
+			code := "WEBDAV_URL_INVALID"
+			if errors.Is(err, model.WebDAVURLRequiredError()) {
+				code = "WEBDAV_URL_REQUIRED"
+			}
+			return model.SiteConfig{}, model.NewClassifiedError(code, err.Error(), model.ErrProtocol)
+		}
+		site = model.ApplyWebDAVURL(site)
+	}
 	return s.app.Sites.SaveSite(site, secrets)
 }
 
@@ -50,6 +62,7 @@ func (s *SiteService) DeleteGroup(id string) error {
 }
 
 func (s *SiteService) TestConnection(site model.SiteConfig, secrets model.SiteSecrets) error {
+	site = model.ApplyWebDAVURL(site)
 	// Load stored secrets if user didn't re-type them during edit test
 	if site.ID != "" && secrets.Password == "" && secrets.Passphrase == "" {
 		if stored, err := s.app.Sites.LoadSecrets(site.ID); err == nil {

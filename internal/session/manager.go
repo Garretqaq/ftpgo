@@ -27,9 +27,10 @@ type Options struct {
 }
 
 type SessionInfo struct {
-	SessionID  string           `json:"sessionId"`
-	Site       model.SiteConfig `json:"site"`
-	RemotePath string           `json:"remotePath"`
+	SessionID    string             `json:"sessionId"`
+	Site         model.SiteConfig   `json:"site"`
+	RemotePath   string             `json:"remotePath"`
+	Capabilities model.Capabilities `json:"capabilities"`
 }
 
 type managedSession struct {
@@ -219,9 +220,10 @@ func (m *Manager) Connect(ctx context.Context, site model.SiteConfig, secrets mo
 	go m.keepAliveLoop(ms)
 
 	return &SessionInfo{
-		SessionID:  sessionID,
-		Site:       site,
-		RemotePath: initialPath,
+		SessionID:    sessionID,
+		Site:         site,
+		RemotePath:   initialPath,
+		Capabilities: client.Capabilities(),
 	}, nil
 }
 
@@ -615,6 +617,10 @@ func (m *Manager) Remove(ctx context.Context, sessionID, remotePath string, recu
 
 func (m *Manager) Chmod(ctx context.Context, sessionID, remotePath string, mode uint32) error {
 	return m.withClient(ctx, sessionID, func(ms *managedSession, c protocol.Client) error {
+		if !c.Capabilities().Chmod {
+			return model.UnsupportedError("CHMOD_UNSUPPORTED", "the current connection does not support changing permissions").
+				WithParam("protocol", string(ms.site.Protocol))
+		}
 		if err := c.Chmod(ctx, remotePath, mode); err != nil {
 			return err
 		}
@@ -694,6 +700,20 @@ func (m *Manager) ActiveCount() int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return len(m.sessions)
+}
+
+// Capabilities reports the unified capability declaration of a live session.
+func (m *Manager) Capabilities(sessionID string) (model.Capabilities, error) {
+	ms, err := m.getSession(sessionID)
+	if err != nil {
+		return model.Capabilities{}, err
+	}
+	ms.opMu.Lock()
+	defer ms.opMu.Unlock()
+	if ms.client == nil {
+		return model.Capabilities{}, model.NewAppError("NOT_CONNECTED", sessionID)
+	}
+	return ms.client.Capabilities(), nil
 }
 
 func (m *Manager) ListSessions() []SessionInfo {

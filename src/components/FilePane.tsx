@@ -1324,7 +1324,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ tab, side }) => {
                   <span>{dict.common.rename}</span>
                 </button>
 
-                {isRemote && tab.sessionId && tab.siteSnapshot?.protocol === "sftp" && (
+                {isRemote && tab.sessionId && tab.capabilities?.chmod && (
                   <button
                     onClick={() => {
                       const fallback = contextMenu.entry!;

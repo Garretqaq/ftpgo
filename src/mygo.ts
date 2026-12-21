@@ -26,6 +26,13 @@ export interface AppSettings {
 
 export type AuthType = string;
 
+export interface Capabilities {
+  chmod: boolean;
+  downloadResume: boolean;
+  uploadResume: boolean;
+  atomicRename: boolean;
+}
+
 export type Charset = string;
 
 export type ConflictAction = string;
@@ -155,6 +162,7 @@ export interface SessionInfo {
   sessionId: string;
   site: SiteConfig;
   remotePath: string;
+  capabilities: Capabilities;
 }
 
 export interface SessionStateEvent {
@@ -182,6 +190,7 @@ export interface SiteConfig {
   protocol: ProtocolType;
   host: string;
   port: number;
+  webdavUrl?: string;
   username: string;
   authType: AuthType;
   privateKeyPath: string;
@@ -263,6 +272,11 @@ export const SiteService = {
 
 export const SessionService = {
   cancelRemoteList: bind<[string], void>("SessionService.CancelRemoteList", (sessionID: string) => [sessionID]),
+  /**
+   * Capabilities reports the protocol-level capability declaration of a session so
+   * the UI can enable or hide features without branching on protocol names.
+   */
+  capabilities: bind<[string], Capabilities>("SessionService.Capabilities", (sessionID: string) => [sessionID]),
   chmod: bind<[string, string[], string], void>("SessionService.Chmod", (sessionID: string, paths: string[], octalMode: string) => [sessionID, paths, octalMode]),
   connect: bind<[string, SiteSecrets], SessionInfo | null>("SessionService.Connect", (siteID: string, overrideSecrets: SiteSecrets) => [siteID, overrideSecrets]),
   createFile: bind<[string, string], void>("SessionService.CreateFile", (sessionID: string, remotePath: string) => [sessionID, remotePath]),

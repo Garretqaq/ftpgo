@@ -42,7 +42,7 @@
 
 Most lightweight file transfer tools freeze directory navigation during large uploads or choke on directories with tens of thousands of entries. FtpGo separates the UI, control sessions, and transfer pools into clean Go services bridged over MyGo's zero-CGO WebView runtime:
 
-- **Protocols & Security** — Supports **FTP**, **FTPS** (explicit & implicit TLS, optional self-signed certificate toggle), and **SFTP** (password, private key + passphrase, `ssh-agent`, and TOFU host key verification). Includes active/passive mode, UTF-8 / GBK filename transcoding, hidden-file listing toggle (`forceListHidden`), and configurable keepalive + auto-reconnect.
+- **Protocols & Security** — Supports **FTP**, **FTPS** (explicit & implicit TLS, optional self-signed certificate toggle), **SFTP** (password, private key + passphrase, `ssh-agent`, and TOFU host key verification), and **WebDAV** (HTTP/HTTPS with Basic/Digest negotiated from the server challenge; credentials are only sent over `https://`). Every protocol shares one `protocol.Client` contract and capability declaration, with active/passive mode, UTF-8 / GBK filename transcoding, hidden-file listing toggle (`forceListHidden`), and configurable keepalive + auto-reconnect.
 - **Multi-Session Workspace** — Manage multiple servers in independent tabs with environment color tags (`prod`, `staging`, `test`), collapsible site groups, quick search, drag-and-drop file upload from the OS, remote permission editing (`chmod`), and sanitized site import/export. Switch between **Dual Pane** (local ↔ remote) and **Single Pane** (remote-only) anytime.
 - **Smooth Large-Directory Browsing** — Browse sessions run independently from transfer workers and pass through an in-memory `DirCache` (`90s` TTL, up to `16` directories / `500,000` entries) with server-side pagination (`300` entries/page), filtering, and sorting, paired with `@tanstack/react-virtual` in the UI.
 - **Concurrent Transfer Engine** — Per-site connection pools with configurable concurrency (`1–8`, default `3`), pause/resume (`REST`/offset), automatic retry with backoff, and duplicate conflict policies (`ask`, `overwrite`, `skip`, `rename`, `overwrite_newer`, with apply-to-all). Inspect live speed, ETA, and raw FTP/SFTP command logs in the bottom drawer.
@@ -140,5 +140,5 @@ ftpgo/
 
 ### Current Scope & Notes
 
-- **Supported protocols**: FTP, FTPS (explicit/implicit), and SFTP. Object storage (S3/OSS/WebDAV), HTTP/SOCKS5 proxies, SSH jump hosts, directory sync diffing, and background tray mode are not included yet.
+- **Supported protocols**: FTP, FTPS (explicit/implicit), SFTP, and WebDAV (no resumable uploads or `LOCK/UNLOCK`). Object storage (S3/OSS), HTTP/SOCKS5 proxies, SSH jump hosts, directory sync diffing, and background tray mode are not included yet.
 - **Credential storage**: Passwords and passphrases are stored locally in `credentials.json` inside the user config directory and automatically stripped when exporting site configs.

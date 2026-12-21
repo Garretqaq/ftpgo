@@ -1019,6 +1019,7 @@ func (e *Engine) doUpload(ctx context.Context, client protocol.Client, te *taskE
 		return err
 	}
 	srcSize := srcInfo.Size()
+	caps := client.Capabilities()
 
 	var offset int64
 	if !resuming {
@@ -1045,7 +1046,7 @@ func (e *Engine) doUpload(ctx context.Context, client protocol.Client, te *taskE
 				e.mu.Unlock()
 			}
 		}
-	} else {
+	} else if caps.UploadResume {
 		if dstStat, statErr := client.Stat(ctx, remotePath); statErr == nil && dstStat.Size > 0 && dstStat.Size < srcSize {
 			offset = dstStat.Size
 		}
@@ -1063,12 +1064,19 @@ func (e *Engine) doUpload(ctx context.Context, client protocol.Client, te *taskE
 		}
 	}
 
-	w, err := client.OpenWrite(ctx, remotePath, offset)
+	openWrite := func(off int64) (io.WriteCloser, error) {
+		if sized, ok := client.(protocol.WriteSizeAware); ok {
+			return sized.OpenWriteSized(ctx, remotePath, off, srcSize)
+		}
+		return client.OpenWrite(ctx, remotePath, off)
+	}
+
+	w, err := openWrite(offset)
 	if err != nil && offset > 0 {
-		// Server may not support REST offset resume; fall back cleanly to writing from byte 0
+		// Server may not support offset resume; fall back cleanly to writing from byte 0
 		offset = 0
 		_, _ = f.Seek(0, io.SeekStart)
-		w, err = client.OpenWrite(ctx, remotePath, 0)
+		w, err = openWrite(0)
 	}
 	if err != nil {
 		return err
@@ -1115,8 +1123,9 @@ func (e *Engine) doDownload(ctx context.Context, client protocol.Client, te *tas
 	}
 
 	var offset int64
+	caps := client.Capabilities()
 	if localExists {
-		if resuming && dstInfo.Size() > 0 && dstInfo.Size() < srcSize {
+		if resuming && caps.DownloadResume && dstInfo.Size() > 0 && dstInfo.Size() < srcSize {
 			offset = dstInfo.Size()
 		} else if !resuming {
 			action, err := e.resolveConflictForTask(ctx, te,

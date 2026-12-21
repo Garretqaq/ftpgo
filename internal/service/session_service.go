@@ -45,6 +45,7 @@ func (s *SessionService) Connect(siteID string, overrideSecrets model.SiteSecret
 }
 
 func (s *SessionService) QuickConnect(site model.SiteConfig, secrets model.SiteSecrets) (*session.SessionInfo, error) {
+	site = model.ApplyWebDAVURL(site)
 	if site.Name == "" {
 		site.Name = site.Host
 	}
@@ -144,4 +145,10 @@ func (s *SessionService) Chmod(sessionID string, paths []string, octalMode strin
 
 func (s *SessionService) RespondHostKey(promptID string, trust bool) error {
 	return s.app.Sessions.RespondHostKey(promptID, trust)
+}
+
+// Capabilities reports the protocol-level capability declaration of a session so
+// the UI can enable or hide features without branching on protocol names.
+func (s *SessionService) Capabilities(sessionID string) (model.Capabilities, error) {
+	return s.app.Sessions.Capabilities(sessionID)
 }

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  Capabilities,
   DirLoadProgressEvent,
   Entry,
   LocalFSService,
@@ -117,6 +118,7 @@ export interface ConnectionTab {
   sessionId: string;
   status: SessionStatus | "idle";
   statusMsg: string;
+  capabilities: Capabilities | null;
   local: PaneState;
   remote: PaneState;
 }
@@ -201,6 +203,7 @@ export const useTabsStore = create<TabsState>((set, get) => ({
       sessionId: "",
       status: "idle",
       statusMsg: "",
+      capabilities: null,
       local: createPaneState(defaultLocal, showHidden),
       remote: createPaneState("/", showHidden),
     };
@@ -283,6 +286,7 @@ export const useTabsStore = create<TabsState>((set, get) => ({
       site.authType === "password" &&
       !site.hasPassword &&
       !secrets.password &&
+      Boolean(site.username) &&
       site.username !== "anonymous"
     ) {
       useAppStore.getState().setPasswordPromptSite(site);
@@ -329,6 +333,7 @@ export const useTabsStore = create<TabsState>((set, get) => ({
                 ...t,
                 sessionId: info.sessionId,
                 status: "connected",
+                capabilities: info.capabilities ?? null,
                 remote: { ...t.remote, path: info.remotePath || remoteInit, error: "" },
               }
             : t
@@ -383,6 +388,7 @@ export const useTabsStore = create<TabsState>((set, get) => ({
                 sessionId: info.sessionId,
                 siteSnapshot: info.site,
                 status: "connected",
+                capabilities: info.capabilities ?? null,
                 remote: { ...t.remote, path: info.remotePath || "/", error: "" },
               }
             : t
