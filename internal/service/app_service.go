@@ -77,7 +77,7 @@ func (a *AppService) SetLanguage(lang string) (model.AppSettings, error) {
 func (a *AppService) GetAppInfo() AppInfo {
 	return AppInfo{
 		Name:      "FtpGo",
-		Version:   "0.1.0",
+		Version:   "0.2.0",
 		OS:        runtime.GOOS,
 		Arch:      runtime.GOARCH,
 		GoVersion: runtime.Version(),
