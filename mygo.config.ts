@@ -1,9 +1,14 @@
 import { defineConfig } from "mygo-cli";
 
+// The release tag is the single version input: scripts/apply_version.sh writes
+// the same value into the Go sources and exports FTPGO_VERSION for this config,
+// so the bundle metadata and the About panel never drift apart.
+const version = process.env.FTPGO_VERSION ?? "0.0.0-dev";
+
 export default defineConfig({
   name: "FtpGo",
   identifier: "run.mygo.ftpgo",
-  version: "0.2.0",
+  version,
   // `mygo dev` runs devCommand and loads devUrl; `mygo build` runs
   // buildCommand and embeds frontendDist into the app.
   devUrl: "http://localhost:5173",
