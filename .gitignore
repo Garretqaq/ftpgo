@@ -8,3 +8,5 @@ build/
 *.log
 ftpgo
 /tmp/
+__pycache__/
+*.pyc
