@@ -126,6 +126,20 @@ export const App: React.FC = () => {
       }
     });
 
+    const offUpdateStatus = events.updateStatus.on((status) => {
+      useAppStore.getState().setUpdateStatus(status);
+    });
+    const offUpdateNotify = events.updateNotify.on((payload) => {
+      const store = useAppStore.getState();
+      const dict = getDict(store.settings.language);
+      store.addToast(
+        "info",
+        dict.updates.notifyAvailable.replace("{version}", payload.version),
+        dict.updates.viewDetails,
+        () => store.setActiveNav("settings"),
+      );
+    });
+
     const offMenu = events.menuAction.on(async (ev) => {
       const app = useAppStore.getState();
       const tabState = useTabsStore.getState();
@@ -201,6 +215,8 @@ export const App: React.FC = () => {
       offLogBatch();
       offDrop();
       offMenu();
+      offUpdateStatus();
+      offUpdateNotify();
     };
   }, []);
 

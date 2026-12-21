@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"ftpgo/internal/model"
@@ -10,6 +12,8 @@ import (
 	"ftpgo/internal/session"
 	"ftpgo/internal/store"
 	"ftpgo/internal/transfer"
+	"ftpgo/internal/updater"
+	"ftpgo/internal/version"
 
 	"github.com/egoist/mygo"
 )
@@ -103,11 +107,13 @@ type AppContainer struct {
 	KnownHosts  *store.KnownHostsStore
 	Sessions    *session.Manager
 	Transfer    *transfer.Engine
+	Updates     *updater.Manager
 	OnRebuildUI func(lang string)
 
 	logBatcher *logBatcher
 	winMu      sync.RWMutex
 	win        *mygo.Window
+	updating   atomic.Bool
 }
 
 func NewAppContainer(dataDir string) (*AppContainer, error) {
@@ -162,6 +168,26 @@ func NewAppContainer(dataDir string) (*AppContainer, error) {
 	})
 	c.Sessions = sessMgr
 
+	c.Updates = updater.NewManager(updater.ManagerOptions{
+		DataDir:         dataDir,
+		Mode:            version.Mode(),
+		CurrentVersion:  version.Version,
+		DevManifestPath: os.Getenv("FTPGO_UPDATE_DEV_MANIFEST"),
+		OnStatus: func(st updater.Status) {
+			emitToWindow(c.Window(), EventUpdateStatus, st)
+		},
+		StartUpdater: func(_ context.Context, id string) error {
+			binary, err := updater.FindUpdaterBinary()
+			if err != nil {
+				return err
+			}
+			// The updater outlives this process, so it is never bound to the
+			// request context.
+			return updater.SpawnUpdater(context.Background(), c.Updates.Root(), id, binary)
+		},
+	})
+	c.Updates.SetIgnoredVersion(cfg.UpdateIgnoredVersion)
+
 	c.Transfer = transfer.NewEngine(transfer.Options{
 		Factory:        protocol.DefaultFactory{},
 		DefaultMaxConc: cfg.MaxConcurrency,
@@ -196,7 +222,17 @@ func emitToWindow[T any](w *mygo.Window, ev *mygo.Event[T], payload T) {
 	ev.Broadcast(payload)
 }
 
+// markUpdating records that the app is quitting to install an update, so the
+// transfer confirmation is skipped.
+func (c *AppContainer) markUpdating() { c.updating.Store(true) }
+
+// IsUpdating reports whether an update installation is in progress.
+func (c *AppContainer) IsUpdating() bool { return c.updating.Load() }
+
 func (c *AppContainer) Shutdown() {
+	if c.Updates != nil {
+		c.Updates.Close()
+	}
 	if c.Transfer != nil {
 		c.Transfer.Stop()
 	}

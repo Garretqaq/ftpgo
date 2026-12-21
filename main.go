@@ -6,6 +6,7 @@ import (
 
 	"ftpgo/internal/model"
 	"ftpgo/internal/service"
+	"ftpgo/internal/version"
 
 	"github.com/egoist/mygo"
 )
@@ -16,6 +17,8 @@ func main() {
 		log.Fatalf("init ftpgo container: %v", err)
 	}
 
+	updateService := service.NewUpdateService(container)
+
 	mygo.Bind(
 		service.NewSiteService(container),
 		service.NewSessionService(container),
@@ -23,6 +26,7 @@ func main() {
 		service.NewTransferService(container),
 		service.NewEditorService(container),
 		service.NewAppService(container),
+		updateService,
 	)
 
 	// Touch package-level events so `mygo generate` discovers all of them reliably.
@@ -35,6 +39,8 @@ func main() {
 	_ = service.EventDirLoadProgress
 	_ = service.EventFileDrop
 	_ = service.EventMenuAction
+	_ = service.EventUpdateStatus
+	_ = service.EventUpdateNotify
 
 	mygo.App.WhenReady(func() {
 		cfg, _ := container.Settings.Load()
@@ -63,6 +69,15 @@ func main() {
 
 		win := mygo.NewWindow(winOpts)
 		container.SetWindow(win)
+
+		// The update handshake is answered only once the container, its services
+		// and the IPC layer are ready: that is what "healthy" means for a
+		// freshly installed version (design Q113).
+		if err := container.Updates.MarkReady(version.Version); err != nil {
+			log.Printf("update state reconciliation failed: %v", err)
+		}
+		container.Updates.Cleanup()
+		updateService.StartBackgroundChecks()
 
 		switch cfg.Theme {
 		case "light":
@@ -117,7 +132,7 @@ func main() {
 		}
 
 		confirmActiveTransfers := func(lang string) bool {
-			if container.Transfer.ActiveCount() == 0 {
+			if container.IsUpdating() || container.Transfer.ActiveCount() == 0 {
 				return true
 			}
 			msg := "仍有传输任务正在进行，确定要退出 FtpGo 吗？"
@@ -160,6 +175,7 @@ func main() {
 				}
 			}
 			saveBounds()
+			updateService.StopBackgroundChecks()
 			container.Shutdown()
 		})
 	})

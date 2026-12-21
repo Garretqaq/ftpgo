@@ -22,6 +22,10 @@ export interface AppSettings {
   showHiddenFiles: boolean;
   keepAliveSeconds: number;
   windowBounds: WindowBounds;
+  updateCheckEnabled: boolean;
+  updateAutoDownload: boolean;
+  updateCheckInterval: string;
+  updateIgnoredVersion: string;
 }
 
 export type AuthType = string;
@@ -53,6 +57,15 @@ export interface DirLoadProgressEvent {
   loaded: number;
   done: boolean;
 }
+
+export interface DownloadProgress {
+  state: DownloadState;
+  downloadedBytes: number;
+  totalBytes: number;
+  resumable: boolean;
+}
+
+export type DownloadState = string;
 
 export interface Entry {
   name: string;
@@ -96,6 +109,14 @@ export interface HostKeyPrompt {
   isChanged: boolean;
 }
 
+export interface InstallPlan {
+  supported: boolean;
+  mode: string;
+  reasonCode?: string;
+  reason?: string;
+  targetVersion: string;
+}
+
 export interface LogEntry {
   id: string;
   sessionId: string;
@@ -114,6 +135,8 @@ export type LogLevel = string;
 export interface MenuActionEvent {
   action: string;
 }
+
+export type Phase = string;
 
 export interface PreviewResult {
   kind: string;
@@ -219,6 +242,23 @@ export interface SiteSecrets {
   passphrase?: string;
 }
 
+export interface Status {
+  phase: Phase;
+  mode: string;
+  currentVersion: string;
+  targetVersion?: string;
+  releaseNotesUrl?: string;
+  releaseUrl?: string;
+  publishedAt?: string;
+  installSupported: boolean;
+  installBlockedReason?: string;
+  ignored: boolean;
+  download: DownloadProgress;
+  errorCode?: string;
+  errorMessage?: string;
+  checkedAt?: string;
+}
+
 export type TransferDirection = string;
 
 export interface TransferProgressBatch {
@@ -246,6 +286,16 @@ export interface TransferTask {
   error?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/**
+ * UpdateNotifyPayload tells the UI that a specific version is worth surfacing
+ * once per app run (design Q120).
+ */
+export interface UpdateNotifyPayload {
+  version: string;
+  releaseNotesUrl: string;
+  releaseUrl: string;
 }
 
 export interface WindowBounds {
@@ -338,6 +388,46 @@ export const AppService = {
   updateSettings: bind<[AppSettings], AppSettings>("AppService.UpdateSettings", (cfg: AppSettings) => [cfg]),
 } as const;
 
+/**
+ * UpdateService is the thin IPC facade over the updater domain. It exposes only
+ * stable, path-free data to the frontend (design Q94, Q119).
+ */
+export const UpdateService = {
+  /** CancelUpdateDownload stops the download but keeps the resumable partial file. */
+  cancelUpdateDownload: bind<[], Status>("UpdateService.CancelUpdateDownload", () => []),
+  /**
+   * CheckForUpdate starts an asynchronous check; the result arrives through the
+   * status event and GetUpdateStatus.
+   */
+  checkForUpdate: bind<[], Status>("UpdateService.CheckForUpdate", () => []),
+  /** ClearIgnoredUpdate re-enables notifications for all versions. */
+  clearIgnoredUpdate: bind<[], AppSettings>("UpdateService.ClearIgnoredUpdate", () => []),
+  /** ClearUpdateDownload removes downloaded bytes on explicit user request. */
+  clearUpdateDownload: bind<[], Status>("UpdateService.ClearUpdateDownload", () => []),
+  /** GetUpdateStatus returns the persisted update status. */
+  getUpdateStatus: bind<[], Status>("UpdateService.GetUpdateStatus", () => []),
+  /** IgnoreUpdate stops proactive notifications for one version. */
+  ignoreUpdate: bind<[string], AppSettings>("UpdateService.IgnoreUpdate", (version: string) => [version]),
+  /**
+   * InstallUpdate starts the updater process and then quits the app. The updater
+   * relaunches the new version, which finishes the health handshake on startup.
+   */
+  installUpdate: bind<[], string>("UpdateService.InstallUpdate", () => []),
+  /** OpenReleasePage opens the official release page in the system browser. */
+  openReleasePage: bind<[], void>("UpdateService.OpenReleasePage", () => []),
+  /** PrepareUpdateInstall re-probes whether the ready update can be installed. */
+  prepareUpdateInstall: bind<[], InstallPlan>("UpdateService.PrepareUpdateInstall", () => []),
+  /**
+   * StartBackgroundChecks starts the app-level check scheduler. It is started once
+   * by the application lifecycle, never by a UI component (design Q95).
+   */
+  startBackgroundChecks: bind<[], void>("UpdateService.StartBackgroundChecks", () => []),
+  /** StartUpdateDownload starts (or resumes) the update download. */
+  startUpdateDownload: bind<[], Status>("UpdateService.StartUpdateDownload", () => []),
+  /** StopBackgroundChecks stops the scheduler and cancels any running download. */
+  stopBackgroundChecks: bind<[], void>("UpdateService.StopBackgroundChecks", () => []),
+} as const;
+
 // ---- Events ----
 
 /** Events sent by the Go side. Subscribe with `events.name.on(listener)`. */
@@ -351,4 +441,6 @@ export const events = {
   dirLoadProgress: event<DirLoadProgressEvent>("dir:load_progress"),
   fileDrop: event<FileDropPayload>("file:drop"),
   menuAction: event<MenuActionEvent>("menu:action"),
+  updateStatus: event<Status>("update:status"),
+  updateNotify: event<UpdateNotifyPayload>("update:notify"),
 } as const;
