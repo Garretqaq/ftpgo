@@ -315,7 +315,7 @@ func (c *FTPClient) Connect(ctx context.Context) error {
 		_ = conn.Quit()
 		c.abortActiveConnection()
 		c.log(model.LogError, "Login failed: "+err.Error())
-		return model.NewAppError("AUTH_FAILED", err.Error())
+		return model.NewClassifiedError("AUTH_FAILED", err.Error(), model.ErrAuthentication)
 	}
 
 	c.mu.Lock()
@@ -414,7 +414,7 @@ func (c *FTPClient) ListWithProgress(ctx context.Context, remotePath string, onP
 	}
 	if err != nil {
 		c.log(model.LogError, fmt.Sprintf("LIST %s failed: %v", remotePath, err))
-		return nil, err
+		return nil, classifyError(err)
 	}
 
 	type sortItem struct {
@@ -604,7 +604,7 @@ func (c *FTPClient) Mkdir(ctx context.Context, remotePath string) error {
 		return nil
 	}
 	if err := conn.MakeDir(c.encode(clean)); err != nil {
-		return err
+		return classifyError(err)
 	}
 	c.markKnownDir(clean)
 	return nil
@@ -617,7 +617,7 @@ func (c *FTPClient) Rename(ctx context.Context, oldPath, newPath string) error {
 	}
 	c.log(model.LogCommand, fmt.Sprintf("RNFR/RNTO %s -> %s", oldPath, newPath))
 	if err := conn.Rename(c.encode(oldPath), c.encode(newPath)); err != nil {
-		return err
+		return classifyError(err)
 	}
 	c.forgetKnownPrefix(oldPath)
 	return nil
@@ -641,17 +641,17 @@ func (c *FTPClient) Remove(ctx context.Context, remotePath string, recursive boo
 		if rmErr == nil {
 			c.forgetKnownPrefix(remotePath)
 		}
-		return rmErr
+		return classifyError(rmErr)
 	}
 	if err := conn.Delete(enc); err != nil {
 		if recursive {
 			if rmErr := conn.RemoveDirRecur(enc); rmErr != nil {
-				return rmErr
+				return classifyError(rmErr)
 			}
 			c.forgetKnownPrefix(remotePath)
 			return nil
 		}
-		return err
+		return classifyError(err)
 	}
 	c.forgetKnownPrefix(remotePath)
 	return nil
@@ -678,10 +678,14 @@ func (c *FTPClient) OpenRead(ctx context.Context, remotePath string, offset int6
 		return nil, err
 	}
 	enc := c.encode(remotePath)
+	var reader io.ReadCloser
+	var openErr error
 	if offset > 0 {
-		return conn.RetrFrom(enc, uint64(offset))
+		reader, openErr = conn.RetrFrom(enc, uint64(offset))
+	} else {
+		reader, openErr = conn.Retr(enc)
 	}
-	return conn.Retr(enc)
+	return reader, classifyError(openErr)
 }
 
 type ftpPipeWriter struct {

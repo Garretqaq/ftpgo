@@ -37,6 +37,11 @@ type miniWebDAV struct {
 
 	mu            sync.Mutex
 	lastPutLength int64
+
+	// reauthOnce simulates a rotating nonce: the first Depth: 1 PROPFIND that
+	// arrives with valid credentials is challenged again.
+	reauthOnce bool
+	reauthed   bool
 }
 
 func newMiniWebDAV(t *testing.T, mode, user, pass string) (*miniWebDAV, *httptest.Server) {
@@ -90,6 +95,7 @@ func (d *miniWebDAV) checkDigest(r *http.Request, header string) bool {
 }
 
 func (d *miniWebDAV) authorized(r *http.Response, w http.ResponseWriter, req *http.Request) bool {
+	_ = r
 	switch d.mode {
 	case "":
 		return true
@@ -108,6 +114,12 @@ func (d *miniWebDAV) authorized(r *http.Response, w http.ResponseWriter, req *ht
 	case "digest":
 		auth := req.Header.Get("Authorization")
 		if digest.IsDigest(auth) && d.checkDigest(req, auth) {
+			if d.reauthOnce && !d.reauthed && req.Method == "PROPFIND" && req.Header.Get("Depth") == "1" {
+				d.reauthed = true
+				w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Digest realm="mini", nonce="%s", qop="auth", algorithm=MD5`, d.nonce))
+				w.WriteHeader(http.StatusUnauthorized)
+				return false
+			}
 			return true
 		}
 		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Digest realm="mini", nonce="%s", qop="auth", algorithm=MD5`, d.nonce))
@@ -147,6 +159,11 @@ func (d *miniWebDAV) serve(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case "PROPFIND":
+		if r.ContentLength == 0 {
+			// The adapter must resend its property request body after auth.
+			http.Error(w, "PROPFIND requires a body", http.StatusBadRequest)
+			return
+		}
 		if statErr != nil {
 			http.NotFound(w, r)
 			return
@@ -500,5 +517,72 @@ func TestWebDAVClient_SizedUploadSendsContentLength(t *testing.T) {
 	dav.mu.Unlock()
 	if got != 5 {
 		t.Fatalf("expected PUT Content-Length 5, got %d", got)
+	}
+}
+
+func TestWebDAVClient_DigestReAuthResendsRequestBody(t *testing.T) {
+	dav, ts := newMiniWebDAV(t, "digest", "alice", "s3cret")
+	dav.reauthOnce = true
+	defer ts.Close()
+
+	site := webdavSite(ts.URL + "/dav/")
+	site.Username = "alice"
+	site.AllowInsecureTLS = true
+
+	c := protocol.NewWebDAVClient(protocol.DialOptions{
+		Site:    site,
+		Secrets: model.SiteSecrets{Password: "s3cret"},
+	})
+	ctx := context.Background()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatalf("Connect failed: %v", err)
+	}
+	defer c.Close()
+
+	if err := os.WriteFile(filepath.Join(dav.root, "hello.txt"), []byte("hi"), 0o644); err != nil {
+		t.Fatalf("seed file: %v", err)
+	}
+
+	// The stale challenge must be answered with the same request body, not an
+	// empty one, otherwise the server rejects the retried PROPFIND.
+	entries, err := c.List(ctx, "/")
+	if err != nil {
+		t.Fatalf("List after re-auth failed: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Name != "hello.txt" {
+		t.Fatalf("unexpected listing after re-auth: %+v", entries)
+	}
+}
+
+func TestWebDAVClient_LargeDirectoryParsing(t *testing.T) {
+	dav, ts := newMiniWebDAV(t, "", "", "")
+	defer ts.Close()
+
+	const fileCount = 200
+	for i := 0; i < fileCount; i++ {
+		name := fmt.Sprintf("file_%03d.txt", i)
+		if err := os.WriteFile(filepath.Join(dav.root, name), []byte("x"), 0o644); err != nil {
+			t.Fatalf("seed %s: %v", name, err)
+		}
+	}
+
+	c := protocol.NewWebDAVClient(protocol.DialOptions{Site: webdavSite(ts.URL + "/dav/")})
+	ctx := context.Background()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatalf("Connect failed: %v", err)
+	}
+	defer c.Close()
+
+	entries, err := c.List(ctx, "/")
+	if err != nil {
+		t.Fatalf("List of %d entries failed: %v", fileCount, err)
+	}
+	if len(entries) != fileCount {
+		t.Fatalf("expected %d entries, got %d", fileCount, len(entries))
+	}
+	for _, e := range entries {
+		if e.Size != 1 {
+			t.Fatalf("unexpected entry size for %s: %+v", e.Name, e)
+		}
 	}
 }

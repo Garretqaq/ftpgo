@@ -28,15 +28,18 @@ type Options struct {
 }
 
 type taskEntry struct {
-	task       model.TransferTask
-	dial       protocol.DialOptions
-	batchRule  model.ConflictAction
-	modTime    time.Time
-	hasMeta    bool
-	cancelFunc context.CancelFunc
-	runGen     uint64
-	paused     bool
-	canceled   bool
+	task      model.TransferTask
+	dial      protocol.DialOptions
+	batchRule model.ConflictAction
+	modTime   time.Time
+	hasMeta   bool
+	// createdTarget records that this task created the remote file, so every
+	// failed attempt (including retries) can clean up its partial upload.
+	createdTarget bool
+	cancelFunc    context.CancelFunc
+	runGen        uint64
+	paused        bool
+	canceled      bool
 }
 
 type sitePool struct {
@@ -424,6 +427,9 @@ type queuedSpec struct {
 	size       int64
 	modTime    time.Time
 	hasMeta    bool
+	// createdTarget records that this task created the remote file, so every
+	// failed attempt (including retries) can clean up its partial upload.
+	createdTarget bool
 }
 
 func walkRemoteDirTree(
@@ -835,6 +841,12 @@ func isNonRetryable(err error) bool {
 	if errors.Is(err, errSkipped) {
 		return true
 	}
+	// Unified classification: these never succeed on retry, for any protocol.
+	if errors.Is(err, model.ErrAuthentication) ||
+		errors.Is(err, model.ErrPermissionDenied) ||
+		errors.Is(err, model.ErrUnsupportedOperation) {
+		return true
+	}
 	var appErr *model.AppError
 	if errors.As(err, &appErr) {
 		switch appErr.Code {
@@ -1022,6 +1034,9 @@ func (e *Engine) doUpload(ctx context.Context, client protocol.Client, te *taskE
 	caps := client.Capabilities()
 
 	var offset int64
+	// createdTarget is carried across attempts: a retry overwrites the same file
+	// this task created, so its failed uploads must still be cleaned up.
+	createdTarget := te.createdTarget
 	if !resuming {
 		if dstStat, statErr := client.Stat(ctx, remotePath); statErr == nil && !dstStat.IsDir {
 			action, err := e.resolveConflictForTask(ctx, te,
@@ -1045,6 +1060,9 @@ func (e *Engine) doUpload(ctx context.Context, client protocol.Client, te *taskE
 				te.task.FileName = path.Base(remotePath)
 				e.mu.Unlock()
 			}
+		} else if errors.Is(statErr, model.ErrNotFound) || errors.Is(statErr, os.ErrNotExist) {
+			createdTarget = true
+			te.createdTarget = true
 		}
 	} else if caps.UploadResume {
 		if dstStat, statErr := client.Stat(ctx, remotePath); statErr == nil && dstStat.Size > 0 && dstStat.Size < srcSize {
@@ -1084,10 +1102,21 @@ func (e *Engine) doUpload(ctx context.Context, client protocol.Client, te *taskE
 
 	err = e.copyWithProgress(ctx, te, w, f, offset, srcSize)
 	closeErr := w.Close()
-	if err != nil {
-		return err
+	if err == nil {
+		return closeErr
 	}
-	return closeErr
+	if createdTarget {
+		e.cleanupFailedUpload(client, remotePath)
+	}
+	return err
+}
+
+// cleanupFailedUpload removes a partially written remote file that this run
+// created. Cleanup is best effort: the original upload error always wins.
+func (e *Engine) cleanupFailedUpload(client protocol.Client, remotePath string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(context.Background()), 5*time.Second)
+	defer cancel()
+	_ = client.Remove(ctx, remotePath, false)
 }
 
 func (e *Engine) doDownload(ctx context.Context, client protocol.Client, te *taskEntry) error {

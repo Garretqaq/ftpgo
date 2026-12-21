@@ -444,6 +444,7 @@ type Client interface {
 - `Capabilities()` 是接口的正式方法，代表**协议级保证**：单次服务端拒绝不能让能力声明永久变化，服务端差异通过错误返回。
 - 所有可能阻塞的操作（含 `Connect`）都接收 `context.Context`，取消信号从 IPC → Service → Session/Transfer → 适配器 → 网络请求全程贯通；前端 TypeScript API 不暴露 `context.Context`。
 - 读写流契约：`OpenRead/OpenWrite` 返回的流在 `Close` 时释放底层资源；上下文取消后必须尽快返回取消错误；适配器不得把整个文件缓冲到内存。
+- 可选接口：适配器若需要上传总长度（例如 WebDAV 的 `PUT` 必须带 `Content-Length`），实现 `WriteSizeAware.OpenWriteSized(ctx, path, offset, size)`；传输引擎在存在该接口时优先使用，否则退回 `OpenWrite`。
 - `offset` 语义固定：`OpenRead(path, offset)` 从指定字节读，`OpenWrite(path, offset)` 从指定字节续写；不支持的能力必须返回 `ErrUnsupportedOperation`，**禁止**伪装成从头写入成功。
 
 | 适配器 | `Chmod` | `DownloadResume` | `UploadResume` | `AtomicRename` |
@@ -464,8 +465,11 @@ errors.Is(err, model.ErrNotFound)
 errors.Is(err, model.ErrConflict)
 errors.Is(err, model.ErrLocked)
 errors.Is(err, model.ErrTimeout)
+errors.Is(err, model.ErrProtocol)
 errors.Is(err, context.Canceled)
 ```
+
+`ErrProtocol` 用于「响应格式异常 / 非预期的协议状态」等无法归入上述分类的场景。传输引擎把 `ErrAuthentication`、`ErrPermissionDenied`、`ErrUnsupportedOperation` 视为不可重试，其余错误按退避策略重试。
 
 上层按分类展示本地化文案，日志只记录协议、操作与状态码，不记录 URL 查询串、响应体或认证头。
 

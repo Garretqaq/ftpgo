@@ -24,14 +24,17 @@ type memRemoteFile struct {
 }
 
 type memRemoteFS struct {
-	mu          sync.Mutex
-	dirs        map[string]bool
-	files       map[string]*memRemoteFile
-	activeOpen  atomic.Int32
-	maxObserved atomic.Int32
-	failWrites  atomic.Int32
-	statCalls   atomic.Int32
-	writeDelay  time.Duration
+	mu              sync.Mutex
+	dirs            map[string]bool
+	files           map[string]*memRemoteFile
+	activeOpen      atomic.Int32
+	maxObserved     atomic.Int32
+	failWrites      atomic.Int32
+	statCalls       atomic.Int32
+	writeDelay      time.Duration
+	failWriteOnce   atomic.Bool
+	failWriteAlways atomic.Bool
+	removals        []string
 }
 
 func newMemRemoteFS() *memRemoteFS {
@@ -97,8 +100,15 @@ func (c *memClient) Mkdir(_ context.Context, remotePath string) error {
 	c.fs.dirs[remotePath] = true
 	return nil
 }
-func (c *memClient) Rename(_ context.Context, o, n string) error       { return nil }
-func (c *memClient) Remove(_ context.Context, p string, r bool) error  { return nil }
+func (c *memClient) Rename(_ context.Context, o, n string) error { return nil }
+func (c *memClient) Remove(_ context.Context, p string, _ bool) error {
+	c.fs.mu.Lock()
+	defer c.fs.mu.Unlock()
+	c.fs.removals = append(c.fs.removals, p)
+	delete(c.fs.files, p)
+	delete(c.fs.dirs, p)
+	return nil
+}
 func (c *memClient) Chmod(_ context.Context, p string, m uint32) error { return nil }
 
 type memReadCloser struct {
@@ -151,6 +161,12 @@ type memWriteCloser struct {
 func (w *memWriteCloser) Write(p []byte) (int, error) {
 	if w.fs.writeDelay > 0 {
 		time.Sleep(w.fs.writeDelay)
+	}
+	if w.fs.failWriteAlways.Load() {
+		return 0, errors.New("write failed mid-transfer")
+	}
+	if w.fs.failWriteOnce.CompareAndSwap(true, false) {
+		return 0, errors.New("write failed mid-transfer")
 	}
 	return w.buf.Write(p)
 }
@@ -462,5 +478,62 @@ func TestTransferEngine_Retry_PauseResume_And_Conflicts(t *testing.T) {
 	finalBytes, _ := os.ReadFile(partialPath)
 	if len(finalBytes) != 64*1024 {
 		t.Fatalf("expected 64KB after resume, got %d", len(finalBytes))
+	}
+}
+
+// TestTransferEngine_FailedUploadCleansUpPartialRemoteFile covers the spec rule
+// "clean up the partial upload when possible, but keep the original error".
+func TestTransferEngine_FailedUploadCleansUpPartialRemoteFile(t *testing.T) {
+	fs := newMemRemoteFS()
+	fs.failWriteAlways.Store(true)
+
+	eng := transfer.NewEngine(transfer.Options{
+		Factory:        memFactory{fs: fs},
+		DefaultMaxConc: 1,
+		// Tiny backoff: the failure is permanent, so this only keeps the test fast.
+		RetryBackoff: []time.Duration{time.Millisecond},
+	})
+	defer eng.Stop()
+
+	src := filepath.Join(t.TempDir(), "partial.bin")
+	if err := os.WriteFile(src, bytes.Repeat([]byte("x"), 4096), 0o644); err != nil {
+		t.Fatalf("seed source: %v", err)
+	}
+
+	dial := protocol.DialOptions{
+		SessionID: "tab-cleanup",
+		Site:      model.SiteConfig{ID: "site-cleanup", Protocol: model.ProtocolSFTP, MaxConcurrency: 1},
+	}
+	if _, err := eng.EnqueueUpload(context.Background(), dial, []string{src}, "/", model.ConflictOverwrite); err != nil {
+		t.Fatalf("EnqueueUpload failed: %v", err)
+	}
+
+	waitUntil(t, 5*time.Second, func() bool {
+		for _, tk := range eng.ListTasks() {
+			if tk.Status == model.TransferFailed || tk.Status == model.TransferCompleted {
+				return true
+			}
+		}
+		return false
+	}, "upload task reached a terminal state")
+
+	tasks := eng.ListTasks()
+	if len(tasks) != 1 || tasks[0].Status != model.TransferFailed {
+		t.Fatalf("expected one failed task, got %+v", tasks)
+	}
+	if tasks[0].Error == "" {
+		t.Fatalf("expected the original upload error to be preserved")
+	}
+
+	fs.mu.Lock()
+	removals := append([]string(nil), fs.removals...)
+	_, stillThere := fs.files["/partial.bin"]
+	fs.mu.Unlock()
+
+	if len(removals) == 0 || removals[0] != "/partial.bin" {
+		t.Fatalf("expected cleanup of /partial.bin, got %v", removals)
+	}
+	if stillThere {
+		t.Fatalf("partial remote file was not cleaned up")
 	}
 }

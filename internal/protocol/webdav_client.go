@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/base64"
@@ -375,9 +376,12 @@ func selectAuthChallenge(values []string) (string, *digest.Challenge) {
 }
 
 type webdavCall struct {
-	method        string
-	target        *url.URL
+	method string
+	target *url.URL
+	// body is a one-shot stream (PUT); bodyBytes is replayable so an auth
+	// challenge can resend the identical payload.
 	body          io.Reader
+	bodyBytes     []byte
 	contentLength int64
 	header        http.Header
 	replayable    bool
@@ -394,7 +398,11 @@ func (c *WebDAVClient) do(ctx context.Context, call webdavCall) (*http.Response,
 	}
 
 	build := func() (*http.Request, error) {
-		req, err := http.NewRequestWithContext(ctx, call.method, call.target.String(), call.body)
+		payload := call.body
+		if call.bodyBytes != nil {
+			payload = bytes.NewReader(call.bodyBytes)
+		}
+		req, err := http.NewRequestWithContext(ctx, call.method, call.target.String(), payload)
 		if err != nil {
 			return nil, model.NewClassifiedError("WEBDAV_REQUEST_INVALID", "cannot build webdav request", model.ErrProtocol)
 		}
@@ -534,7 +542,7 @@ func (c *WebDAVClient) propfind(ctx context.Context, remotePath string, depth in
 	resp, err := c.do(ctx, webdavCall{
 		method:        "PROPFIND",
 		target:        target,
-		body:          strings.NewReader(webdavPropfindBody),
+		bodyBytes:     []byte(webdavPropfindBody),
 		contentLength: int64(len(webdavPropfindBody)),
 		header:        header,
 		replayable:    true,
@@ -893,7 +901,9 @@ func parseMultistatus(r io.Reader) ([]davResponse, error) {
 		insideResourcetype bool
 	)
 
-	readText := func() string {
+	// consumeText reads the text of a leaf element. It consumes that element's
+	// closing token, so it must hand the depth bookkeeping back to the caller.
+	consumeText := func() string {
 		var b strings.Builder
 		for {
 			tok, err := dec.Token()
@@ -903,11 +913,12 @@ func parseMultistatus(r io.Reader) ([]davResponse, error) {
 			switch t := tok.(type) {
 			case xml.CharData:
 				b.Write(t)
-			case xml.EndElement:
-				return b.String()
 			case xml.StartElement:
 				// Nested element inside a leaf: keep draining to stay well-formed.
 				continue
+			case xml.EndElement:
+				elemDepth--
+				return b.String()
 			}
 		}
 	}
@@ -955,14 +966,14 @@ func parseMultistatus(r io.Reader) ([]davResponse, error) {
 				}
 			case "href":
 				if cur != nil && !inProp {
-					text := strings.TrimSpace(readText())
+					text := strings.TrimSpace(consumeText())
 					if cur.Href == "" {
 						cur.Href = text
 					}
 				}
 			case "status":
 				if cur != nil && inPropstat {
-					text := strings.TrimSpace(readText())
+					text := strings.TrimSpace(consumeText())
 					if code := parseStatusLine(text); code > 0 {
 						sawStatus = true
 						if code >= 200 && code < 300 {
@@ -974,14 +985,14 @@ func parseMultistatus(r io.Reader) ([]davResponse, error) {
 				}
 			case "getcontentlength":
 				if cur != nil && inProp && propstatOK {
-					text := strings.TrimSpace(readText())
+					text := strings.TrimSpace(consumeText())
 					if n, convErr := strconv.ParseInt(text, 10, 64); convErr == nil {
 						cur.Size = n
 					}
 				}
 			case "getlastmodified":
 				if cur != nil && inProp && propstatOK {
-					text := strings.TrimSpace(readText())
+					text := strings.TrimSpace(consumeText())
 					if ts, timeErr := http.ParseTime(text); timeErr == nil {
 						cur.ModTime = ts
 					}

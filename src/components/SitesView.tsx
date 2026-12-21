@@ -93,9 +93,23 @@ export const SitesView: React.FC = () => {
     // webdav:// and webdavs:// are quick-connect aliases for http(s) WebDAV URLs.
     const dav = raw.match(/^(webdavs?):\/\/(.+)$/i);
     if (dav) {
-      const scheme = dav[1]?.toLowerCase() === "webdavs" ? "https" : "http";
+      let rest = dav[2] ?? "";
+      let user = "";
+      // userinfo can only precede the first slash: webdav://alice:pw@host/path
+      const at = rest.indexOf("@");
+      if (at > 0 && !rest.slice(0, at).includes("/")) {
+        user = rest.slice(0, at);
+        rest = rest.slice(at + 1);
+      }
+      const [rawUser, rawPass] = user.split(":");
+      const userName = rawUser ? decodeURIComponent(rawUser) : "";
+      const userPass = rawPass ? decodeURIComponent(rawPass) : "";
+      // Plain HTTP cannot carry credentials, so any userinfo upgrades the scheme.
+      const scheme = dav[1]?.toLowerCase() === "webdavs" || user ? "https" : "http";
       setQProto("webdav");
-      setQHost(`${scheme}://${dav[2] ?? ""}`);
+      setQUser(userName);
+      setQPass(userPass);
+      setQHost(`${scheme}://${rest}`);
       setQPort(scheme === "https" ? "443" : "80");
       setQuickBarOpen(true);
       return;
@@ -123,7 +137,12 @@ export const SitesView: React.FC = () => {
       let port = Number(qPort) || (qProto === "sftp" ? 22 : 21);
       let webdavUrl: string | undefined;
       if (isDav) {
+        const hasCreds = Boolean(qUser.trim() || qPass);
         webdavUrl = /^https?:\/\//i.test(host) ? host : `https://${host}`;
+        if (hasCreds && /^http:\/\//i.test(webdavUrl)) {
+          // WebDAV credentials are only ever sent over TLS; upgrade silently.
+          webdavUrl = webdavUrl.replace(/^http:\/\//i, "https://");
+        }
         const endpoint = parseWebdavEndpoint(webdavUrl);
         // Keep the raw text when it is not a URL so the backend reports the
         // precise validation error instead of a generic connection failure.
@@ -236,6 +255,11 @@ export const SitesView: React.FC = () => {
     } catch (err) {
       addToast("error", formatErrorMessage(err, settings.language));
     }
+  };
+
+  const siteEndpoint = (site: SiteConfig): string => {
+    if (site.protocol === "webdav" && site.webdavUrl) return site.webdavUrl;
+    return `${site.host}:${site.port}`;
   };
 
   const renderProtoPill = (proto: string) => {
@@ -370,8 +394,12 @@ export const SitesView: React.FC = () => {
                   const p = v as ProtocolType;
                   setQProto(p);
                   setQPort(p === "sftp" ? "22" : p === "webdav" ? "443" : "21");
-                  if (p === "webdav" && !/^https?:\/\//i.test(qHost)) {
-                    setQHost(qHost ? `https://${qHost.replace(/^webdavs?:\/\//i, "")}` : "");
+                  if (p === "webdav") {
+                    // WebDAV prefers anonymous or explicit credentials, not the SFTP default.
+                    if (qUser === "root") setQUser("");
+                    if (!/^https?:\/\//i.test(qHost)) {
+                      setQHost(qHost ? `https://${qHost.replace(/^webdavs?:\/\//i, "")}` : "");
+                    }
                   }
                 }}
                 options={[
@@ -642,7 +670,7 @@ export const SitesView: React.FC = () => {
                           </div>
 
                           <div className="col-span-3 font-mono text-[12.5px] truncate pr-2">
-                            {site.host}:{site.port}
+                            {siteEndpoint(site)}
                           </div>
 
                           <div className="col-span-1">{renderProtoPill(site.protocol)}</div>
@@ -740,7 +768,7 @@ export const SitesView: React.FC = () => {
                         <div className="font-semibold text-sm truncate">{site.name}</div>
                         <div className="text-xs font-mono truncate" style={{ color: "var(--text-secondary)" }}>
                           {site.username ? `${site.username}@` : ""}
-                          {site.host}:{site.port}
+                          {siteEndpoint(site)}
                         </div>
                       </div>
                     </div>
