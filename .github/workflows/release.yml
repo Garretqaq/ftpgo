@@ -1,5 +1,9 @@
 name: Release
 
+# Publishing order is fixed (design Q122): build -> platform sign/notarize ->
+# hash the final artifacts -> build and sign update-manifest.json -> upload.
+# The Release tag is the only version input; scripts/apply_version.sh writes it
+# into the Go sources and mygo.config.ts reads the same value.
 on:
   push:
     tags:
@@ -7,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0)"
+        description: "Release tag (e.g. v0.3.0)"
         required: true
         type: string
       draft:
@@ -28,6 +32,10 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  UPDATE_MANIFEST: update-manifest.json
+  UPDATE_MANIFEST_SIG: update-manifest.json.sig
+
 jobs:
   prepare:
     name: Prepare Release Metadata
@@ -38,6 +46,15 @@ jobs:
       draft: ${{ steps.meta.outputs.draft }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: oven-sh/setup-bun@v2
+
       - name: Resolve version and flags
         id: meta
         shell: bash
@@ -66,10 +83,30 @@ jobs:
           echo "draft=${DRAFT}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
 
+      - name: Verify the repository before building
+        run: |
+          go vet ./...
+          go test ./...
+          python3 scripts/update_manifest.py verify-vectors
+
+      - name: Typecheck the frontend
+        run: |
+          bun install --frozen-lockfile
+          bun run typecheck
+
   build-macos:
     name: Build macOS (arm64 & amd64)
     needs: prepare
     runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+      MACOS_SIGNING_CERT_P12: ${{ secrets.MACOS_SIGNING_CERT_P12 }}
+      MACOS_SIGNING_CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -80,35 +117,100 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
 
+      - name: Apply the release identity
+        run: ./scripts/apply_version.sh "$TAG" release
+
       - name: Install frontend dependencies & build web assets
         run: |
           bun install --frozen-lockfile
           bun run build:web
 
-      - name: Build macOS apps & DMGs
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
+      # The DMG is created after the updater helper is inside the bundle and the
+      # bundle is signed, so the hash published in the manifest describes the
+      # exact bytes users download.
+      - name: Build app bundles
         run: |
           ./node_modules/.bin/mygo build \
             -skip-build-command \
             -version "$VERSION" \
+            -skip-dmg \
             -platform "darwin/arm64,darwin/amd64" \
             -o build
 
-      - name: Package macOS release assets
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
+      - name: Build and place the updater helper
         run: |
+          set -euo pipefail
+          for arch in arm64 amd64; do
+            app="$(find "build/darwin-${arch}" -maxdepth 1 -name '*.app' -type d | head -n 1)"
+            [ -n "$app" ] || { echo "no .app for darwin/${arch}" >&2; exit 1; }
+            GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags "-s -w" \
+              -o "$app/Contents/MacOS/ftpgo-updater" ./cmd/ftpgo-updater
+            chmod +x "$app/Contents/MacOS/ftpgo-updater"
+            ./scripts/verify_artifacts.sh darwin "$arch" "build/darwin-${arch}" "$VERSION"
+          done
+
+      - name: Import the Developer ID certificate
+        if: env.MACOS_SIGNING_IDENTITY != ''
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_pw="$(uuidgen)"
+          echo -n "$MACOS_SIGNING_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$keychain_pw" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_pw" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MACOS_SIGNING_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_pw" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+
+      - name: Sign the bundles
+        if: env.MACOS_SIGNING_IDENTITY != ''
+        run: |
+          set -euo pipefail
+          for arch in arm64 amd64; do
+            app="$(find "build/darwin-${arch}" -maxdepth 1 -name '*.app' -type d | head -n 1)"
+            # Sign the nested helper first, then the bundle that contains it.
+            codesign --force --options runtime --timestamp --sign "$MACOS_SIGNING_IDENTITY" \
+              "$app/Contents/MacOS/ftpgo-updater"
+            codesign --force --deep --options runtime --timestamp --sign "$MACOS_SIGNING_IDENTITY" "$app"
+            codesign --verify --strict --deep "$app"
+            if ! codesign -dvv "$app" 2>&1 | grep -q "Authority=Developer ID Application"; then
+              echo "error: ${app} is not signed with a Developer ID" >&2
+              exit 1
+            fi
+          done
+
+      - name: Notarize the apps
+        if: env.MACOS_SIGNING_IDENTITY != '' && env.APPLE_ID != ''
+        run: |
+          set -euo pipefail
+          for arch in arm64 amd64; do
+            app="$(find "build/darwin-${arch}" -maxdepth 1 -name '*.app' -type d | head -n 1)"
+            ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/ftpgo-${arch}.zip"
+            xcrun notarytool submit "$RUNNER_TEMP/ftpgo-${arch}.zip" \
+              --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" -p "$APPLE_APP_PASSWORD" --wait
+            xcrun stapler staple "$app"
+          done
+
+      - name: Package macOS release assets
+        run: |
+          set -euo pipefail
           mkdir -p release-assets
           for arch in arm64 amd64; do
             dir="build/darwin-${arch}"
-            dmg="$(find "$dir" -maxdepth 1 -name '*.dmg' | head -n 1)"
-            if [ -n "$dmg" ]; then
-              cp "$dmg" "release-assets/ftpgo-${VERSION}-darwin-${arch}.dmg"
-            fi
-            app="$(find "$dir" -maxdepth 1 -name '*.app' | head -n 1)"
-            if [ -n "$app" ]; then
-              ditto -c -k --sequesterRsrc --keepParent "$app" "release-assets/ftpgo-${VERSION}-darwin-${arch}.zip"
+            app="$(find "$dir" -maxdepth 1 -name '*.app' -type d | head -n 1)"
+            ditto -c -k --sequesterRsrc --keepParent "$app" "release-assets/ftpgo-${VERSION}-darwin-${arch}.zip"
+            if [ -n "$MACOS_SIGNING_IDENTITY" ]; then
+              hdiutil create -volname "FtpGo" -srcfolder "$app" -ov -format UDZO \
+                "release-assets/ftpgo-${VERSION}-darwin-${arch}.dmg"
+              if [ -n "$APPLE_ID" ]; then
+                codesign --force --timestamp --sign "$MACOS_SIGNING_IDENTITY" \
+                  "release-assets/ftpgo-${VERSION}-darwin-${arch}.dmg"
+                xcrun notarytool submit "release-assets/ftpgo-${VERSION}-darwin-${arch}.dmg" \
+                  --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" -p "$APPLE_APP_PASSWORD" --wait
+                xcrun stapler staple "release-assets/ftpgo-${VERSION}-darwin-${arch}.dmg"
+              fi
             fi
           done
           ls -lh release-assets/
@@ -123,6 +225,9 @@ jobs:
     name: Build Windows (x64 & arm64)
     needs: prepare
     runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ needs.prepare.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
 
@@ -132,6 +237,10 @@ jobs:
           cache: true
 
       - uses: oven-sh/setup-bun@v2
+
+      - name: Apply the release identity
+        shell: bash
+        run: ./scripts/apply_version.sh "$TAG" release
 
       - name: Install frontend dependencies & build web assets
         shell: bash
@@ -149,6 +258,19 @@ jobs:
             -version "$VERSION" \
             -platform "windows/amd64,windows/arm64" \
             -o build
+
+      # Windows automatic installation stays disabled until the installer can
+      # guarantee a verified rollback (design Q87), so the helper ships with the
+      # portable zip only; the NSIS installer remains a manual upgrade path.
+      - name: Build the updater helper
+        shell: bash
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            GOOS=windows GOARCH="$arch" go build -trimpath -ldflags "-s -w" \
+              -o "build/windows-${arch}/ftpgo-updater.exe" ./cmd/ftpgo-updater
+            ./scripts/verify_artifacts.sh windows "$arch" "build/windows-${arch}" "$VERSION"
+          done
 
       - name: Package Windows release assets
         shell: pwsh
@@ -179,6 +301,9 @@ jobs:
     name: Build Linux (x64 & arm64)
     needs: prepare
     runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ needs.prepare.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
 
@@ -189,14 +314,15 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
 
+      - name: Apply the release identity
+        run: ./scripts/apply_version.sh "$TAG" release
+
       - name: Install frontend dependencies & build web assets
         run: |
           bun install --frozen-lockfile
           bun run build:web
 
       - name: Build Linux packages (deb, rpm, tar.gz, PKGBUILD)
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           ./node_modules/.bin/mygo build \
             -skip-build-command \
@@ -204,10 +330,34 @@ jobs:
             -platform "linux/amd64,linux/arm64" \
             -o build
 
-      - name: Package Linux release assets
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
+      # The portable tar.gz is the only Linux asset that updates itself, so it has
+      # to carry the helper. Distribution packages stay manual installs.
+      - name: Build the updater helper and repack the portable archive
         run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            dir="build/linux-${arch}"
+            [ -d "$dir" ] || continue
+            GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w" \
+              -o "$dir/ftpgo-updater" ./cmd/ftpgo-updater
+            chmod +x "$dir/ftpgo-updater"
+            ./scripts/verify_artifacts.sh linux "$arch" "$dir" "$VERSION"
+
+            archive="$(find "$dir" -maxdepth 1 -name '*.tar.gz' | head -n 1)"
+            if [ -n "$archive" ]; then
+              tmp="$(mktemp -d)"
+              tar -xzf "$archive" -C "$tmp"
+              root="$(find "$tmp" -maxdepth 1 -mindepth 1 -type d | head -n 1)"
+              cp "$dir/ftpgo-updater" "$root/"
+              chmod +x "$root/ftpgo-updater"
+              tar -czf "$archive" -C "$tmp" "$(basename "$root")"
+              rm -rf "$tmp"
+            fi
+          done
+
+      - name: Package Linux release assets
+        run: |
+          set -euo pipefail
           mkdir -p release-assets
           for arch in amd64 arm64; do
             dir="build/linux-${arch}"
@@ -238,10 +388,21 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+      UPDATE_SIGNING_KEY_ID: ${{ secrets.UPDATE_SIGNING_KEY_ID }}
+      MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
 
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
@@ -263,10 +424,11 @@ jobs:
           python3 scripts/gen_release_notes.py "$TAG" release-assets > release-notes.md
           cat release-notes.md
 
+      # Assets are uploaded first because GitHub only assigns asset ids once they
+      # exist; the manifest is built from those ids afterwards.
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.prepare.outputs.tag }}
           DRAFT: ${{ needs.prepare.outputs.draft }}
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
         run: |
@@ -290,3 +452,62 @@ jobs:
               --notes-file release-notes.md \
               "${EXTRA_FLAGS[@]}"
           fi
+
+      - name: Build and sign the update manifest
+        if: env.UPDATE_SIGNING_KEY != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # A platform is only advertised as auto-installable when its native
+          # signature can actually be verified by the client (design Q16, Q88).
+          AUTO_INSTALL="linux"
+          if [ -n "$MACOS_SIGNING_IDENTITY" ]; then
+            AUTO_INSTALL="${AUTO_INSTALL},darwin"
+          fi
+          echo "auto-install platforms: ${AUTO_INSTALL}"
+
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > release.json
+          python3 scripts/update_manifest.py build \
+            --tag "$TAG" \
+            --version "$VERSION" \
+            --assets-dir release-assets \
+            --release-json release.json \
+            --out "release-assets/${UPDATE_MANIFEST}" \
+            --auto-install "$AUTO_INSTALL" \
+            --key-id "${UPDATE_SIGNING_KEY_ID:-release-1}"
+
+          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/update-signing.key"
+          go run ./cmd/ftpgo-manifest sign \
+            --manifest "release-assets/${UPDATE_MANIFEST}" \
+            --key-file "$RUNNER_TEMP/update-signing.key" \
+            --out "release-assets/${UPDATE_MANIFEST_SIG}"
+
+          PUBLIC_KEY="$(go run ./cmd/ftpgo-manifest pubkey --key-file "$RUNNER_TEMP/update-signing.key")"
+          go run ./cmd/ftpgo-manifest verify \
+            --manifest "release-assets/${UPDATE_MANIFEST}" \
+            --sig "release-assets/${UPDATE_MANIFEST_SIG}" \
+            --public-key "$PUBLIC_KEY" \
+            --key-id "${UPDATE_SIGNING_KEY_ID:-release-1}"
+          rm -f "$RUNNER_TEMP/update-signing.key"
+
+          gh release upload "$TAG" \
+            "release-assets/${UPDATE_MANIFEST}" \
+            "release-assets/${UPDATE_MANIFEST_SIG}" --clobber
+
+          {
+            echo "### Update manifest published"
+            echo ""
+            echo "Automatic installation enabled for: \`${AUTO_INSTALL}\`"
+            echo ""
+            echo "Public key for this release line:"
+            echo ""
+            echo '```'
+            echo "$PUBLIC_KEY"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail-closed warning
+        if: env.UPDATE_SIGNING_KEY == ''
+        run: |
+          echo "::warning::UPDATE_SIGNING_KEY is not configured; this release ships no signed update manifest, so automatic updates stay disabled and users must download manually."
