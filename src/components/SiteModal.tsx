@@ -10,6 +10,7 @@ import {
   SiteService,
 } from "../mygo";
 import { formatErrorMessage, useI18n } from "../i18n";
+import { parseWebdavEndpoint } from "../utils/format";
 import { useAppStore } from "../stores/useAppStore";
 import { Select } from "./Select";
 import { SegmentedControl } from "./SegmentedControl";
@@ -179,17 +180,6 @@ export const SiteModal: React.FC = () => {
   };
 
   // WebDAV keeps its own canonical URL; host/port stay derived for the shared model.
-  const parseWebdavEndpoint = (raw: string): { host: string; port: number } => {
-    try {
-      const u = new URL(raw.trim());
-      return {
-        host: u.hostname,
-        port: Number(u.port) || (u.protocol === "http:" ? 80 : 443),
-      };
-    } catch {
-      return { host: "", port: 443 };
-    }
-  };
   const isWebdav = protocol === "webdav";
   const webdavEndpoint = isWebdav ? parseWebdavEndpoint(webdavUrl) : null;
   const canSubmit = isWebdav ? Boolean(webdavUrl.trim()) : Boolean(host.trim());

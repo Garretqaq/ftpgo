@@ -166,6 +166,12 @@ func (d *miniWebDAV) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			// A member outside the configured root must be ignored by the adapter.
 			writeDAVEntry(w, "/elsewhere/evil.txt", false, 1, modTime)
+			// A member whose only propstat failed (real servers do this for
+			// properties that cannot be read) must not appear in the listing.
+			_, _ = io.WriteString(w, "<d:response><d:href>"+
+				(&url.URL{Path: r.URL.Path + "/ghost.txt"}).EscapedPath()+
+				"</d:href><d:propstat><d:prop><d:getcontentlength>1</d:getcontentlength></d:prop>"+
+				"<d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response>")
 		}
 		_, _ = io.WriteString(w, `</d:multistatus>`)
 	case http.MethodGet:
@@ -290,7 +296,7 @@ func TestWebDAVClient_AnonymousCRUD_RangeAndUnsupportedOperations(t *testing.T) 
 		t.Fatalf("List(/) failed: %v", err)
 	}
 	if len(rootEntries) != 0 {
-		t.Fatalf("expected empty root, got %+v", rootEntries)
+		t.Fatalf("expected empty root (out-of-root and failed-propstat members skipped), got %+v", rootEntries)
 	}
 
 	if err := c.Mkdir(ctx, "/docs/notes"); err != nil {

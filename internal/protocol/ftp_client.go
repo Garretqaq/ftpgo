@@ -505,7 +505,7 @@ func (c *FTPClient) Stat(ctx context.Context, remotePath string) (*model.Entry, 
 				ModTime: modTime,
 			}, nil
 		}
-		return nil, osErrNotExist(remotePath)
+		return nil, notFoundError(remotePath)
 	}
 
 	parent := path.Dir(remotePath)
@@ -520,10 +520,10 @@ func (c *FTPClient) Stat(ctx context.Context, remotePath string) (*model.Entry, 
 			return &copyIt, nil
 		}
 	}
-	return nil, osErrNotExist(remotePath)
+	return nil, notFoundError(remotePath)
 }
 
-func osErrNotExist(p string) error {
+func notFoundError(p string) error {
 	return model.NewClassifiedError("REMOTE_NOT_FOUND", fmt.Sprintf("remote path does not exist: %s", p), model.ErrNotFound)
 }
 

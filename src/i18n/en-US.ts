@@ -347,6 +347,8 @@ export const enUS = {
     WEBDAV_TIMEOUT: "WebDAV request timed out.",
     WEBDAV_SERVER_ERROR: "The WebDAV server returned an error.",
     WEBDAV_REQUEST_FAILED: "WebDAV request failed.",
+    WEBDAV_UNSUPPORTED: "The WebDAV server does not support this operation.",
+    WEBDAV_REQUEST_INVALID: "The WebDAV request was invalid.",
     WEBDAV_NETWORK_ERROR: "Cannot reach the WebDAV server. Check the network or its certificate.",
     WEBDAV_XML_INVALID: "The WebDAV response was malformed.",
     WEBDAV_XML_TOO_LARGE: "The WebDAV directory response was too large; parsing stopped.",

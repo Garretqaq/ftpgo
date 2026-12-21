@@ -412,6 +412,16 @@ export const useTabsStore = create<TabsState>((set, get) => ({
     if (tab.sessionId) {
       try {
         await SessionService.reconnect(tab.sessionId);
+        // Capabilities are a protocol-level guarantee, but a reconnected session
+        // is a fresh client: refresh them before the UI re-enables actions.
+        try {
+          const caps = await SessionService.capabilities(tab.sessionId);
+          set((s) => ({
+            tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, capabilities: caps } : t)),
+          }));
+        } catch {
+          // Keep the previous declaration when the session just went away.
+        }
         await get().navigateRemote(tabId, tab.remote.path, false, true);
         return;
       } catch (e) {

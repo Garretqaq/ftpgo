@@ -23,6 +23,7 @@ import { AppService, ProtocolType, SiteConfig, SiteService } from "../mygo";
 import { formatErrorMessage, useI18n } from "../i18n";
 import { useAppStore } from "../stores/useAppStore";
 import { useTabsStore } from "../stores/useTabsStore";
+import { parseWebdavEndpoint } from "../utils/format";
 import { Select } from "./Select";
 
 export const SitesView: React.FC = () => {
@@ -123,14 +124,11 @@ export const SitesView: React.FC = () => {
       let webdavUrl: string | undefined;
       if (isDav) {
         webdavUrl = /^https?:\/\//i.test(host) ? host : `https://${host}`;
-        try {
-          const parsed = new URL(webdavUrl);
-          host = parsed.hostname;
-          port = Number(parsed.port) || (parsed.protocol === "http:" ? 80 : 443);
-        } catch {
-          // Keep the raw text; the backend reports a clear URL validation error.
-          host = qHost.trim();
-        }
+        const endpoint = parseWebdavEndpoint(webdavUrl);
+        // Keep the raw text when it is not a URL so the backend reports the
+        // precise validation error instead of a generic connection failure.
+        host = endpoint.host || qHost.trim();
+        port = endpoint.port;
       }
       await quickConnectInTab(
         {

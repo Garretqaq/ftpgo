@@ -113,3 +113,23 @@ export function buildRemoteURL(
   const cleanPath = remotePath.startsWith("/") ? remotePath : `/${remotePath}`;
   return `${protocol}://${userPart}${host}${portPart}${cleanPath}`;
 }
+
+export interface WebdavEndpoint {
+  host: string;
+  port: number;
+}
+
+// Single source of truth for deriving host/port from a WebDAV base URL, shared
+// by the site form and the quick-connect strip. The Go side normalises the same
+// URL again before saving, so this is display/validation only.
+export function parseWebdavEndpoint(raw: string): WebdavEndpoint {
+  try {
+    const u = new URL(raw.trim());
+    return {
+      host: u.hostname,
+      port: Number(u.port) || (u.protocol === "http:" ? 80 : 443),
+    };
+  } catch {
+    return { host: "", port: 443 };
+  }
+}

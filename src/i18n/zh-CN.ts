@@ -347,6 +347,8 @@ export const zhCN = {
     WEBDAV_TIMEOUT: "WebDAV 请求超时",
     WEBDAV_SERVER_ERROR: "WebDAV 服务器返回错误",
     WEBDAV_REQUEST_FAILED: "WebDAV 请求失败",
+    WEBDAV_UNSUPPORTED: "该 WebDAV 服务器不支持此操作",
+    WEBDAV_REQUEST_INVALID: "WebDAV 请求参数无效",
     WEBDAV_NETWORK_ERROR: "无法连接 WebDAV 服务器，请检查网络或证书",
     WEBDAV_XML_INVALID: "WebDAV 响应格式无效",
     WEBDAV_XML_TOO_LARGE: "WebDAV 目录响应过大，已中止解析",

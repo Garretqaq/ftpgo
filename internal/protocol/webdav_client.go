@@ -121,6 +121,24 @@ func cleanWebDAVPath(remotePath string) string {
 	return cleaned
 }
 
+// withinRootPath reports whether an absolute, cleaned URL path stays inside the
+// configured WebDAV root.
+func withinRootPath(p, basePath string) bool {
+	return strings.HasPrefix(p+"/", basePath)
+}
+
+// rootPath returns the configured root prefix ("/dav/").
+func (c *WebDAVClient) rootPath() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.basePath
+}
+
+// withinRoot reports whether an absolute URL path stays inside the WebDAV root.
+func (c *WebDAVClient) withinRoot(p string) bool {
+	return withinRootPath(p, c.rootPath())
+}
+
 // resolve maps a remote path to an absolute URL inside the configured root.
 func (c *WebDAVClient) resolve(remotePath string) (*url.URL, error) {
 	c.mu.Lock()
@@ -141,7 +159,7 @@ func (c *WebDAVClient) resolve(remotePath string) (*url.URL, error) {
 		u.Path = basePath + rel
 	}
 	u.RawPath = ""
-	if !strings.HasPrefix(u.Path+"/", basePath) {
+	if !withinRootPath(u.Path, basePath) {
 		return nil, model.NewClassifiedError("WEBDAV_PATH_OUT_OF_ROOT", "remote path escapes the WebDAV root", model.ErrProtocol)
 	}
 	return &u, nil
@@ -150,20 +168,18 @@ func (c *WebDAVClient) resolve(remotePath string) (*url.URL, error) {
 // remotePathForURL maps a server-supplied href back into a client path, rejecting
 // anything outside the configured root.
 func (c *WebDAVClient) remotePathForURL(u *url.URL) (string, bool) {
-	c.mu.Lock()
-	basePath := c.basePath
-	c.mu.Unlock()
+	basePath := c.rootPath()
 	p := u.Path
 	if p == "" {
 		return "", false
 	}
 	// Normalise away duplicate slashes without allowing traversal.
 	p = path.Clean("/" + strings.TrimPrefix(p, "/"))
+	if !withinRootPath(p, basePath) {
+		return "", false
+	}
 	if p+"/" == basePath {
 		return "/", true
-	}
-	if !strings.HasPrefix(p+"/", basePath) {
-		return "", false
 	}
 	rel := strings.TrimPrefix(p, strings.TrimSuffix(basePath, "/"))
 	return cleanWebDAVPath(rel), true
@@ -271,10 +287,7 @@ func (c *WebDAVClient) checkRedirect(req *http.Request, via []*http.Request) err
 		return model.NewClassifiedError("WEBDAV_REDIRECT_INSECURE", "redirect would downgrade https to http", model.ErrProtocol)
 	}
 	// A redirect must never widen the reachable namespace beyond the root.
-	c.mu.Lock()
-	basePath := c.basePath
-	c.mu.Unlock()
-	if !strings.HasPrefix(req.URL.Path+"/", basePath) {
+	if !c.withinRoot(req.URL.Path) {
 		return model.NewClassifiedError("WEBDAV_REDIRECT_OUT_OF_ROOT", "redirect escaped the WebDAV root", model.ErrProtocol)
 	}
 	return nil
@@ -557,7 +570,7 @@ func (c *WebDAVClient) List(ctx context.Context, remotePath string) ([]model.Ent
 			continue
 		}
 		entryPath, ok := c.remotePathForURL(u)
-		if !ok || entryPath == requested {
+		if !ok || entryPath == requested || !m.ok {
 			continue
 		}
 		if path.Dir(entryPath) != requested {
@@ -579,11 +592,7 @@ func (c *WebDAVClient) List(ctx context.Context, remotePath string) ([]model.Ent
 		}
 		return strings.ToLower(items[i].Name) < strings.ToLower(items[j].Name)
 	})
-	if requested == "/" {
-		c.markDir("/")
-	} else {
-		c.markDir(requested)
-	}
+	c.markDir(requested)
 	return items, nil
 }
 
@@ -599,7 +608,7 @@ func (c *WebDAVClient) Stat(ctx context.Context, remotePath string) (*model.Entr
 			continue
 		}
 		entryPath, ok := c.remotePathForURL(u)
-		if !ok {
+		if !ok || !m.ok {
 			continue
 		}
 		if entryPath != cleanWebDAVPath(requested) && entryPath != cleaned {
@@ -667,12 +676,8 @@ func (c *WebDAVClient) mkcol(ctx context.Context, remotePath string) error {
 		return nil
 	case http.StatusMethodNotAllowed, http.StatusConflict:
 		// Already exists (or its parent does): accept when it really is a directory.
-		st, statErr := c.Stat(ctx, remotePath)
-		if statErr == nil && st.IsDir {
+		if st, statErr := c.Stat(ctx, remotePath); statErr == nil && st.IsDir {
 			return nil
-		}
-		if resp.StatusCode == http.StatusMethodNotAllowed {
-			return c.statusError("MKCOL", resp.StatusCode)
 		}
 		return c.statusError("MKCOL", resp.StatusCode)
 	default:
@@ -780,13 +785,10 @@ func (c *WebDAVClient) OpenRead(ctx context.Context, remotePath string, offset i
 			return nil, model.UnsupportedError("WEBDAV_RANGE_UNSUPPORTED", "server did not honour a ranged download").
 				WithParam("protocol", string(model.ProtocolWebDAV))
 		}
-		return &webdavBodyReader{body: resp.Body}, nil
+		return resp.Body, nil
 	case http.StatusPartialContent:
-		if offset == 0 {
-			// 206 without a requested range is still a complete, usable body.
-			return &webdavBodyReader{body: resp.Body}, nil
-		}
-		return &webdavBodyReader{body: resp.Body}, nil
+		// 206 also covers a zero-offset request against a server that ranges freely.
+		return resp.Body, nil
 	default:
 		drainAndClose(resp)
 		return nil, c.statusError("GET", resp.StatusCode)
@@ -870,7 +872,9 @@ type davResponse struct {
 	IsDir   bool
 	Size    int64
 	ModTime time.Time
-	status  int
+	// ok reports that at least one property block succeeded (or that the server
+	// supplied no status at all), so failed members are skipped by callers.
+	ok bool
 }
 
 // parseMultistatus streams a 207 Multi-Status document. It is namespace-aware but
@@ -882,6 +886,7 @@ func parseMultistatus(r io.Reader) ([]davResponse, error) {
 		out                []davResponse
 		cur                *davResponse
 		propstatOK         bool
+		sawStatus          bool
 		inProp             bool
 		inPropstat         bool
 		elemDepth          int
@@ -929,6 +934,7 @@ func parseMultistatus(r io.Reader) ([]davResponse, error) {
 				cur = &davResponse{}
 				inPropstat = false
 				propstatOK = true
+				sawStatus = false
 				inProp = false
 			case "propstat":
 				if cur != nil {
@@ -958,8 +964,10 @@ func parseMultistatus(r io.Reader) ([]davResponse, error) {
 				if cur != nil && inPropstat {
 					text := strings.TrimSpace(readText())
 					if code := parseStatusLine(text); code > 0 {
-						cur.status = code
-						if code < 200 || code >= 300 {
+						sawStatus = true
+						if code >= 200 && code < 300 {
+							cur.ok = true
+						} else {
 							propstatOK = false
 						}
 					}
@@ -983,6 +991,10 @@ func parseMultistatus(r io.Reader) ([]davResponse, error) {
 			if t.Name.Space == "DAV:" {
 				switch t.Name.Local {
 				case "response":
+					if cur != nil && !sawStatus {
+						// Servers may omit per-property status; treat the member as valid.
+						cur.ok = true
+					}
 					if cur != nil && strings.TrimSpace(cur.Href) != "" {
 						out = append(out, *cur)
 						if len(out) > webdavMaxMultistatusMembers {
