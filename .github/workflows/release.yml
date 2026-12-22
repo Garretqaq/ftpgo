@@ -464,7 +464,22 @@ jobs:
           fi
           echo "auto-install platforms: ${AUTO_INSTALL}"
 
-          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > release.json
+          # A draft release is not reachable through /releases/tags/<tag> (its tag
+          # ref only exists once published), so list releases and select by tag.
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > release-list.json
+          python3 - "$TAG" release-list.json > release.json <<'PY'
+          import json
+          import sys
+
+          tag, path = sys.argv[1], sys.argv[2]
+          for release in json.load(open(path, encoding="utf-8")):
+              if release.get("tag_name") == tag:
+                  json.dump(release, sys.stdout)
+                  break
+          else:
+              sys.exit(f"no release found for {tag}")
+          PY
+
           python3 scripts/update_manifest.py build \
             --tag "$TAG" \
             --version "$VERSION" \
