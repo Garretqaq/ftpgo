@@ -37,6 +37,7 @@ type managedSession struct {
 	id         string
 	site       model.SiteConfig
 	secrets    model.SiteSecrets
+	pathMu     sync.RWMutex
 	remotePath string
 	status     model.SessionStatus
 	client     protocol.Client
@@ -47,6 +48,26 @@ type managedSession struct {
 	listGen    uint64
 	stopCh     chan struct{}
 	closed     bool
+}
+
+func (s *managedSession) getRemotePath() string {
+	s.pathMu.RLock()
+	p := s.remotePath
+	s.pathMu.RUnlock()
+	return p
+}
+
+func (s *managedSession) setRemotePath(p string) {
+	s.pathMu.Lock()
+	s.remotePath = p
+	s.pathMu.Unlock()
+}
+
+func (s *managedSession) isCurrentListGen(gen uint64) bool {
+	s.listMu.Lock()
+	ok := s.listGen == gen
+	s.listMu.Unlock()
+	return ok
 }
 
 func (s *managedSession) beginList(parent context.Context) (context.Context, uint64, func()) {
@@ -162,7 +183,7 @@ func (m *Manager) emitState(s *managedSession, status model.SessionStatus, msg s
 		SiteID:     s.site.ID,
 		SiteName:   s.site.Name,
 		Status:     status,
-		RemotePath: s.remotePath,
+		RemotePath: s.getRemotePath(),
 		Message:    msg,
 	})
 }
@@ -217,7 +238,9 @@ func (m *Manager) Connect(ctx context.Context, site model.SiteConfig, secrets mo
 	m.mu.Unlock()
 
 	m.emitState(ms, model.SessionConnected, "")
-	go m.keepAliveLoop(ms)
+	if site.Protocol != model.ProtocolWebDAV {
+		go m.keepAliveLoop(ms)
+	}
 
 	return &SessionInfo{
 		SessionID:    sessionID,
@@ -390,6 +413,50 @@ func (m *Manager) withClient(ctx context.Context, sessionID string, fn func(ms *
 	if err != nil {
 		return err
 	}
+	if ms.site.Protocol == model.ProtocolWebDAV {
+		ms.opMu.Lock()
+		if ms.closed || ms.client == nil {
+			ms.opMu.Unlock()
+			return model.NewAppError("NOT_CONNECTED", sessionID)
+		}
+		c := ms.client
+		ms.opMu.Unlock()
+
+		err = fn(ms, c)
+		if err != nil && ctx.Err() == nil && isTransientConnErr(err) {
+			ms.opMu.Lock()
+			if ms.closed {
+				ms.opMu.Unlock()
+				return model.NewAppError("SESSION_CLOSED", sessionID)
+			}
+			var retryClient protocol.Client
+			if ms.client != c && ms.client != nil {
+				retryClient = ms.client
+				ms.opMu.Unlock()
+				return fn(ms, retryClient)
+			}
+			ms.status = model.SessionReconnecting
+			m.emitState(ms, model.SessionReconnecting, err.Error())
+			if ms.client != nil {
+				_ = ms.client.Close()
+				ms.client = nil
+			}
+			nc, recErr := m.dialClient(ctx, ms.id, ms.site, ms.secrets)
+			if recErr != nil {
+				ms.status = model.SessionError
+				m.emitState(ms, model.SessionError, recErr.Error())
+				ms.opMu.Unlock()
+				return err
+			}
+			ms.client = nc
+			ms.status = model.SessionConnected
+			m.emitState(ms, model.SessionConnected, "reconnected")
+			ms.opMu.Unlock()
+			return fn(ms, nc)
+		}
+		return err
+	}
+
 	ms.opMu.Lock()
 	defer ms.opMu.Unlock()
 	if ms.closed || ms.client == nil {
@@ -442,7 +509,7 @@ func (m *Manager) InvalidateDir(sessionID, remotePath string) error {
 		return err
 	}
 	if remotePath == "" {
-		remotePath = ms.remotePath
+		remotePath = ms.getRemotePath()
 	}
 	ms.dirCache.Invalidate(remotePath)
 	return nil
@@ -454,7 +521,7 @@ func (m *Manager) fetchRemoteDir(ctx context.Context, sessionID, remotePath stri
 		return "", nil, 0, err
 	}
 
-	listCtx, _, cleanup := ms.beginList(ctx)
+	listCtx, gen, cleanup := ms.beginList(ctx)
 	defer cleanup()
 
 	start := time.Now()
@@ -464,7 +531,7 @@ func (m *Manager) fetchRemoteDir(ctx context.Context, sessionID, remotePath stri
 	err = m.withClient(listCtx, sessionID, func(ms *managedSession, c protocol.Client) error {
 		target := remotePath
 		if target == "" {
-			target = ms.remotePath
+			target = ms.getRemotePath()
 		}
 		target = cleanDirPath(target)
 
@@ -480,7 +547,9 @@ func (m *Manager) fetchRemoteDir(ctx context.Context, sessionID, remotePath stri
 		if listErr != nil {
 			return listErr
 		}
-		ms.remotePath = target
+		if ms.isCurrentListGen(gen) {
+			ms.setRemotePath(target)
+		}
 		ms.dirCache.Put(target, entries)
 		resolvedPath = target
 		out = entries
@@ -502,18 +571,14 @@ func (m *Manager) QueryDir(ctx context.Context, q model.RemoteDirQuery) (model.R
 
 	target := q.Path
 	if target == "" {
-		ms.opMu.Lock()
-		target = ms.remotePath
-		ms.opMu.Unlock()
+		target = ms.getRemotePath()
 	}
 	target = cleanDirPath(target)
 	q.Path = target
 
 	if !q.ForceRefresh {
 		if page, ok := ms.dirCache.Query(q); ok {
-			ms.opMu.Lock()
-			ms.remotePath = target
-			ms.opMu.Unlock()
+			ms.setRemotePath(target)
 			return page, nil
 		}
 	}
@@ -543,9 +608,7 @@ func (m *Manager) ResolveSelection(ctx context.Context, sessionID, remotePath, f
 	}
 	target := remotePath
 	if target == "" {
-		ms.opMu.Lock()
-		target = ms.remotePath
-		ms.opMu.Unlock()
+		target = ms.getRemotePath()
 	}
 	target = cleanDirPath(target)
 
@@ -724,7 +787,7 @@ func (m *Manager) ListSessions() []SessionInfo {
 		out = append(out, SessionInfo{
 			SessionID:  s.id,
 			Site:       s.site,
-			RemotePath: s.remotePath,
+			RemotePath: s.getRemotePath(),
 		})
 	}
 	return out

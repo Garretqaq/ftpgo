@@ -21,6 +21,7 @@ type fakeClient struct {
 	entries   map[string][]model.Entry
 	lastList  string
 	listDelay time.Duration
+	delayPath string
 	listCalls atomic.Int32
 	pingHits  atomic.Int32
 	caps      model.Capabilities
@@ -43,10 +44,11 @@ func (f *fakeClient) List(ctx context.Context, p string) ([]model.Entry, error) 
 	f.listCalls.Add(1)
 	f.mu.Lock()
 	delay := f.listDelay
+	delayPath := f.delayPath
 	entries := f.entries[p]
 	f.lastList = p
 	f.mu.Unlock()
-	if delay > 0 {
+	if delay > 0 && (delayPath == "" || delayPath == p) {
 		select {
 		case <-time.After(delay):
 		case <-ctx.Done():
@@ -281,5 +283,120 @@ func TestSessionManager_CapabilitiesGateUnsupportedOperations(t *testing.T) {
 
 	if err := mgr.Chmod(context.Background(), info.SessionID, "/a.txt", 0o644); !errors.Is(err, model.ErrUnsupportedOperation) {
 		t.Fatalf("expected ErrUnsupportedOperation from Chmod, got %v", err)
+	}
+}
+
+func TestSessionManager_WebDAV_SkipsKeepAlivePolling(t *testing.T) {
+	ff := &fakeFactory{}
+	mgr := session.NewManager(session.Options{
+		Factory:           ff,
+		KeepAliveInterval: 20 * time.Millisecond,
+	})
+	defer mgr.CloseAll()
+
+	_, err := mgr.Connect(context.Background(), model.SiteConfig{
+		ID:               "dav-1",
+		Name:             "DAV",
+		Protocol:         model.ProtocolWebDAV,
+		DefaultRemoteDir: "/",
+	}, model.SiteSecrets{})
+	if err != nil {
+		t.Fatalf("Connect failed: %v", err)
+	}
+
+	time.Sleep(80 * time.Millisecond)
+
+	ff.mu.Lock()
+	fc := ff.clients[0]
+	ff.mu.Unlock()
+	if hits := fc.pingHits.Load(); hits != 0 {
+		t.Fatalf("expected 0 keepalive Ping calls for WebDAV, got %d", hits)
+	}
+}
+
+func TestSessionManager_WebDAV_CacheHitAndCancelDoNotBlock(t *testing.T) {
+	ff := &fakeFactory{}
+	mgr := session.NewManager(session.Options{
+		Factory:           ff,
+		KeepAliveInterval: time.Minute,
+	})
+	defer mgr.CloseAll()
+
+	s1, err := mgr.Connect(context.Background(), model.SiteConfig{
+		ID:               "dav-2",
+		Name:             "DAV",
+		Protocol:         model.ProtocolWebDAV,
+		DefaultRemoteDir: "/",
+	}, model.SiteSecrets{})
+	if err != nil {
+		t.Fatalf("Connect failed: %v", err)
+	}
+
+	// Prime cache for "/".
+	if _, err := mgr.QueryDir(context.Background(), model.RemoteDirQuery{
+		SessionID: s1.SessionID,
+		Path:      "/",
+		Limit:     50,
+	}); err != nil {
+		t.Fatalf("prime cache failed: %v", err)
+	}
+
+	ff.mu.Lock()
+	fc := ff.clients[0]
+	ff.mu.Unlock()
+	fc.mu.Lock()
+	fc.listDelay = 2 * time.Second
+	fc.delayPath = "/srv"
+	fc.mu.Unlock()
+
+	slowDone := make(chan error, 1)
+	go func() {
+		_, qErr := mgr.QueryDir(context.Background(), model.RemoteDirQuery{
+			SessionID:    s1.SessionID,
+			Path:         "/srv",
+			ForceRefresh: true,
+			Limit:        50,
+		})
+		slowDone <- qErr
+	}()
+
+	time.Sleep(30 * time.Millisecond)
+
+	// Cache hit for "/" must return immediately without waiting on "/srv".
+	start := time.Now()
+	p, err := mgr.QueryDir(context.Background(), model.RemoteDirQuery{
+		SessionID: s1.SessionID,
+		Path:      "/",
+		Limit:     50,
+	})
+	if err != nil || !p.FromCache {
+		t.Fatalf("expected immediate cache hit for /, got page=%+v err=%v", p, err)
+	}
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("cache hit blocked too long: %v", elapsed)
+	}
+
+	// Switching to "/home" must cancel "/srv" and complete promptly without opMu contention.
+	start = time.Now()
+	pHome, err := mgr.QueryDir(context.Background(), model.RemoteDirQuery{
+		SessionID:    s1.SessionID,
+		Path:         "/home",
+		ForceRefresh: true,
+		Limit:        50,
+	})
+	if err != nil || len(pHome.Items) != 1 || pHome.Items[0].Name != "user.txt" {
+		t.Fatalf("QueryDir(/home) failed: page=%+v err=%v", pHome, err)
+	}
+	if elapsed := time.Since(start); elapsed > 300*time.Millisecond {
+		t.Fatalf("QueryDir(/home) blocked too long: %v", elapsed)
+	}
+
+	select {
+	case slowErr := <-slowDone:
+		if !errors.Is(slowErr, context.Canceled) {
+			t.Fatalf("expected slow /srv query to be canceled, got %v", slowErr)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("slow /srv query did not exit promptly")
 	}
 }

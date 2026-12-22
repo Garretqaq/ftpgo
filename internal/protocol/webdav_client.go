@@ -28,7 +28,7 @@ import (
 const (
 	// webdavMaxMultistatusBytes bounds a single PROPFIND response so a hostile or
 	// misconfigured server cannot exhaust memory.
-	webdavMaxMultistatusBytes = 8 << 20
+	webdavMaxMultistatusBytes = 32 << 20
 	// webdavMaxMultistatusMembers bounds parsed <response> members.
 	webdavMaxMultistatusMembers = 200000
 	// webdavMaxRedirects bounds safe redirect following.
@@ -39,7 +39,7 @@ const (
 
 const webdavPropfindBody = `<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:"><d:prop>` +
-	`<d:displayname/><d:resourcetype/><d:getcontentlength/><d:getlastmodified/>` +
+	`<d:resourcetype/><d:getcontentlength/><d:getlastmodified/>` +
 	`</d:prop></d:propfind>`
 
 // WebDAVClient implements the unified protocol.Client contract on top of plain
@@ -142,6 +142,12 @@ func (c *WebDAVClient) withinRoot(p string) bool {
 
 // resolve maps a remote path to an absolute URL inside the configured root.
 func (c *WebDAVClient) resolve(remotePath string) (*url.URL, error) {
+	return c.resolveWithTrailingSlash(remotePath, false)
+}
+
+// resolveWithTrailingSlash maps a remote path to an absolute URL inside the
+// configured root, optionally ensuring a trailing slash for collection requests.
+func (c *WebDAVClient) resolveWithTrailingSlash(remotePath string, trailingSlash bool) (*url.URL, error) {
 	c.mu.Lock()
 	base := c.base
 	basePath := c.basePath
@@ -159,6 +165,9 @@ func (c *WebDAVClient) resolve(remotePath string) (*url.URL, error) {
 	} else {
 		u.Path = basePath + rel
 	}
+	if trailingSlash && !strings.HasSuffix(u.Path, "/") {
+		u.Path += "/"
+	}
 	u.RawPath = ""
 	if !withinRootPath(u.Path, basePath) {
 		return nil, model.NewClassifiedError("WEBDAV_PATH_OUT_OF_ROOT", "remote path escapes the WebDAV root", model.ErrProtocol)
@@ -169,7 +178,10 @@ func (c *WebDAVClient) resolve(remotePath string) (*url.URL, error) {
 // remotePathForURL maps a server-supplied href back into a client path, rejecting
 // anything outside the configured root.
 func (c *WebDAVClient) remotePathForURL(u *url.URL) (string, bool) {
-	basePath := c.rootPath()
+	return remotePathForURLWithBase(u, c.rootPath())
+}
+
+func remotePathForURLWithBase(u *url.URL, basePath string) (string, bool) {
 	p := u.Path
 	if p == "" {
 		return "", false
@@ -239,6 +251,7 @@ func (c *WebDAVClient) Connect(ctx context.Context) error {
 	transport := &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           (&net.Dialer{Timeout: webdavDialTimeout, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:     true,
 		TLSClientConfig:       tlsCfg,
 		TLSHandshakeTimeout:   webdavDialTimeout,
 		ResponseHeaderTimeout: 60 * time.Second,
@@ -269,7 +282,7 @@ func (c *WebDAVClient) Connect(ctx context.Context) error {
 	c.authMu.Unlock()
 
 	c.log(model.LogInfo, fmt.Sprintf("Connecting WEBDAV %s", base.Redacted()))
-	if _, _, err := c.propfind(ctx, "/", 0); err != nil {
+	if _, _, err := c.propfind(ctx, "/", 0, true, nil); err != nil {
 		c.resetConnection()
 		c.log(model.LogError, "WebDAV probe failed: "+err.Error())
 		return err
@@ -318,39 +331,69 @@ func (c *WebDAVClient) Close() error {
 
 // Ping re-runs the read-only capability probe.
 func (c *WebDAVClient) Ping(ctx context.Context) error {
-	_, _, err := c.propfind(ctx, "/", 0)
+	_, _, err := c.propfind(ctx, "/", 0, true, nil)
 	return err
 }
 
-func (c *WebDAVClient) cachedAuth(u *url.URL) string {
+func (c *WebDAVClient) cachedAuth(method string, u *url.URL) string {
 	c.authMu.Lock()
 	defer c.authMu.Unlock()
 	if c.authHost == "" || !strings.EqualFold(c.authHost, u.Host) {
 		return ""
 	}
+	if c.authChal != nil {
+		c.authNonces++
+		cred, err := digest.Digest(c.authChal, digest.Options{
+			Method:   method,
+			URI:      u.RequestURI(),
+			Count:    c.authNonces,
+			Username: c.opts.Site.Username,
+			Password: c.opts.Secrets.Password,
+		})
+		if err != nil {
+			return ""
+		}
+		return cred.String()
+	}
 	return c.authValue
 }
 
-// buildAuthHeader computes an Authorization header for the given challenge.
-func (c *WebDAVClient) buildAuthHeader(scheme string, chal *digest.Challenge, method, uri string) (string, error) {
+// buildAndCacheAuthHeader computes an Authorization header for the given challenge
+// and caches the negotiated credentials safely under c.authMu.
+func (c *WebDAVClient) buildAndCacheAuthHeader(scheme string, chal *digest.Challenge, method, uri string) (string, error) {
 	username := c.opts.Site.Username
 	password := c.opts.Secrets.Password
 	switch scheme {
 	case "basic":
 		token := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
-		return "Basic " + token, nil
+		header := "Basic " + token
+		c.authMu.Lock()
+		c.authValue = header
+		c.authChal = nil
+		c.authNonces = 0
+		c.authMu.Unlock()
+		return header, nil
 	case "digest":
+		c.authMu.Lock()
+		if c.authChal == nil || c.authChal.Nonce != chal.Nonce {
+			c.authNonces = 0
+		}
 		c.authNonces++
+		count := c.authNonces
 		cred, err := digest.Digest(chal, digest.Options{
 			Method:   method,
 			URI:      uri,
-			Count:    c.authNonces,
+			Count:    count,
 			Username: username,
 			Password: password,
 		})
 		if err != nil {
+			c.authMu.Unlock()
 			return "", model.NewClassifiedError("WEBDAV_AUTH_CHALLENGE_INVALID", "cannot answer digest challenge", model.ErrAuthentication)
 		}
+		c.authChal = chal
+		c.authValue = ""
+		c.authMu.Unlock()
 		return cred.String(), nil
 	default:
 		return "", model.NewClassifiedError("WEBDAV_AUTH_UNSUPPORTED", "server offered an unsupported auth scheme", model.ErrAuthentication)
@@ -414,7 +457,7 @@ func (c *WebDAVClient) do(ctx context.Context, call webdavCall) (*http.Response,
 		if call.contentLength >= 0 && call.method == http.MethodPut {
 			req.ContentLength = call.contentLength
 		}
-		if auth := c.cachedAuth(call.target); auth != "" {
+		if auth := c.cachedAuth(call.method, call.target); auth != "" {
 			req.Header.Set("Authorization", auth)
 		}
 		return req, nil
@@ -442,23 +485,18 @@ func (c *WebDAVClient) do(ctx context.Context, call webdavCall) (*http.Response,
 		return resp, nil
 	}
 	if c.opts.Site.Username == "" && c.opts.Secrets.Password == "" {
-		drainAndClose(resp)
+		closeResponse(ctx, resp)
 		return nil, model.NewClassifiedError("WEBDAV_AUTH_REQUIRED", "server requires authentication but no credentials were configured", model.ErrAuthentication)
 	}
-	header, authErr := c.buildAuthHeader(scheme, chal, call.method, finalURL.RequestURI())
-	drainAndClose(resp)
-	if authErr != nil {
-		return nil, authErr
-	}
+	closeResponse(ctx, resp)
 	if !call.replayable {
 		// A streamed body cannot be replayed; the caller must reconnect.
 		return nil, model.NewClassifiedError("WEBDAV_AUTH_STALE", "authentication expired during a streamed request", model.ErrAuthentication)
 	}
-
-	c.authMu.Lock()
-	c.authValue = header
-	c.authChal = chal
-	c.authMu.Unlock()
+	header, authErr := c.buildAndCacheAuthHeader(scheme, chal, call.method, finalURL.RequestURI())
+	if authErr != nil {
+		return nil, authErr
+	}
 
 	req, err = build()
 	if err != nil {
@@ -476,6 +514,17 @@ func (c *WebDAVClient) hostForAuth() string {
 	c.authMu.Lock()
 	defer c.authMu.Unlock()
 	return c.authHost
+}
+
+func closeResponse(ctx context.Context, resp *http.Response) {
+	if resp == nil || resp.Body == nil {
+		return
+	}
+	if ctx != nil && ctx.Err() != nil {
+		_ = resp.Body.Close()
+		return
+	}
+	drainAndClose(resp)
 }
 
 func drainAndClose(resp *http.Response) {
@@ -530,14 +579,15 @@ func (c *WebDAVClient) statusError(op string, status int) *model.AppError {
 		WithParam("protocol", string(model.ProtocolWebDAV))
 }
 
-func (c *WebDAVClient) propfind(ctx context.Context, remotePath string, depth int) ([]davResponse, string, error) {
-	target, err := c.resolve(remotePath)
+func (c *WebDAVClient) propfind(ctx context.Context, remotePath string, depth int, trailingSlash bool, onProgress func(int)) ([]davResponse, string, error) {
+	target, err := c.resolveWithTrailingSlash(remotePath, trailingSlash)
 	if err != nil {
 		return nil, "", err
 	}
 	header := http.Header{}
 	header.Set("Depth", strconv.Itoa(depth))
 	header.Set("Content-Type", "application/xml; charset=utf-8")
+	header.Set("Prefer", "return=minimal")
 	c.log(model.LogCommand, fmt.Sprintf("PROPFIND %s Depth: %d", cleanWebDAVPath(remotePath), depth))
 	resp, err := c.do(ctx, webdavCall{
 		method:        "PROPFIND",
@@ -550,7 +600,7 @@ func (c *WebDAVClient) propfind(ctx context.Context, remotePath string, depth in
 	if err != nil {
 		return nil, "", err
 	}
-	defer drainAndClose(resp)
+	defer closeResponse(ctx, resp)
 
 	if resp.StatusCode == http.StatusOK {
 		return nil, "", model.NewClassifiedError("WEBDAV_NOT_SUPPORTED", "endpoint answered PROPFIND with plain HTTP 200", model.ErrProtocol)
@@ -558,7 +608,7 @@ func (c *WebDAVClient) propfind(ctx context.Context, remotePath string, depth in
 	if resp.StatusCode != http.StatusMultiStatus {
 		return nil, "", c.statusError("PROPFIND", resp.StatusCode)
 	}
-	members, err := parseMultistatus(resp.Body)
+	members, err := parseMultistatus(ctx, resp.Body, onProgress)
 	if err != nil {
 		return nil, "", err
 	}
@@ -567,17 +617,31 @@ func (c *WebDAVClient) propfind(ctx context.Context, remotePath string, depth in
 }
 
 func (c *WebDAVClient) List(ctx context.Context, remotePath string) ([]model.Entry, error) {
-	members, requested, err := c.propfind(ctx, remotePath, 1)
+	return c.ListWithProgress(ctx, remotePath, nil)
+}
+
+func (c *WebDAVClient) ListWithProgress(ctx context.Context, remotePath string, onProgress func(loaded int)) ([]model.Entry, error) {
+	members, requested, err := c.propfind(ctx, remotePath, 1, true, onProgress)
 	if err != nil {
 		return nil, err
 	}
-	items := make([]model.Entry, 0, len(members))
-	for _, m := range members {
+	basePath := c.rootPath()
+	type sortItem struct {
+		entry model.Entry
+		lower string
+	}
+	items := make([]sortItem, 0, len(members))
+	for idx, m := range members {
+		if ctx != nil && idx%2000 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		u, err := url.Parse(strings.TrimSpace(m.Href))
 		if err != nil || u.Path == "" {
 			continue
 		}
-		entryPath, ok := c.remotePathForURL(u)
+		entryPath, ok := remotePathForURLWithBase(u, basePath)
 		if !ok || entryPath == requested || !m.ok {
 			continue
 		}
@@ -585,37 +649,46 @@ func (c *WebDAVClient) List(ctx context.Context, remotePath string) ([]model.Ent
 			// Depth: 1 must not leak deeper descendants.
 			continue
 		}
-		items = append(items, model.Entry{
-			Name:    path.Base(entryPath),
-			Path:    entryPath,
-			IsDir:   m.IsDir,
-			IsLink:  false,
-			Size:    m.Size,
-			ModTime: m.ModTime,
+		name := path.Base(entryPath)
+		items = append(items, sortItem{
+			entry: model.Entry{
+				Name:    name,
+				Path:    entryPath,
+				IsDir:   m.IsDir,
+				IsLink:  false,
+				Size:    m.Size,
+				ModTime: m.ModTime,
+			},
+			lower: strings.ToLower(name),
 		})
 	}
 	sort.Slice(items, func(i, j int) bool {
-		if items[i].IsDir != items[j].IsDir {
-			return items[i].IsDir
+		if items[i].entry.IsDir != items[j].entry.IsDir {
+			return items[i].entry.IsDir
 		}
-		return strings.ToLower(items[i].Name) < strings.ToLower(items[j].Name)
+		return items[i].lower < items[j].lower
 	})
+	entries := make([]model.Entry, len(items))
+	for i := range items {
+		entries[i] = items[i].entry
+	}
 	c.markDir(requested)
-	return items, nil
+	return entries, nil
 }
 
 func (c *WebDAVClient) Stat(ctx context.Context, remotePath string) (*model.Entry, error) {
-	members, requested, err := c.propfind(ctx, remotePath, 0)
+	members, requested, err := c.propfind(ctx, remotePath, 0, false, nil)
 	if err != nil {
 		return nil, err
 	}
+	basePath := c.rootPath()
 	cleaned := cleanWebDAVPath(remotePath)
 	for _, m := range members {
 		u, err := url.Parse(strings.TrimSpace(m.Href))
 		if err != nil || u.Path == "" {
 			continue
 		}
-		entryPath, ok := c.remotePathForURL(u)
+		entryPath, ok := remotePathForURLWithBase(u, basePath)
 		if !ok || !m.ok {
 			continue
 		}
@@ -888,8 +961,9 @@ type davResponse struct {
 // parseMultistatus streams a 207 Multi-Status document. It is namespace-aware but
 // prefix-agnostic (any prefix bound to DAV: works), refuses XML external entities
 // (encoding/xml never resolves them), and bounds depth/member count.
-func parseMultistatus(r io.Reader) ([]davResponse, error) {
-	dec := xml.NewDecoder(io.LimitReader(r, webdavMaxMultistatusBytes))
+func parseMultistatus(ctx context.Context, r io.Reader, onProgress func(int)) ([]davResponse, error) {
+	lr := &io.LimitedReader{R: r, N: webdavMaxMultistatusBytes + 1}
+	dec := xml.NewDecoder(lr)
 	var (
 		out                []davResponse
 		cur                *davResponse
@@ -899,6 +973,9 @@ func parseMultistatus(r io.Reader) ([]davResponse, error) {
 		inPropstat         bool
 		elemDepth          int
 		insideResourcetype bool
+		tokenCount         int
+		lastEmit           = time.Now()
+		lastReported       int
 	)
 
 	// consumeText reads the text of a leaf element. It consumes that element's
@@ -924,11 +1001,26 @@ func parseMultistatus(r io.Reader) ([]davResponse, error) {
 	}
 
 	for {
+		tokenCount++
+		if ctx != nil && tokenCount%1024 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		tok, err := dec.Token()
 		if err == io.EOF {
+			if lr.N <= 0 {
+				return nil, model.NewClassifiedError("WEBDAV_XML_TOO_LARGE", "WebDAV multi-status response exceeds size limit", model.ErrProtocol)
+			}
 			break
 		}
 		if err != nil {
+			if ctx != nil && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if lr.N <= 0 {
+				return nil, model.NewClassifiedError("WEBDAV_XML_TOO_LARGE", "WebDAV multi-status response exceeds size limit", model.ErrProtocol)
+			}
 			return nil, model.NewClassifiedError("WEBDAV_XML_INVALID", "malformed WebDAV XML response", model.ErrProtocol)
 		}
 		switch t := tok.(type) {
@@ -1002,6 +1094,11 @@ func parseMultistatus(r io.Reader) ([]davResponse, error) {
 			if t.Name.Space == "DAV:" {
 				switch t.Name.Local {
 				case "response":
+					if ctx != nil {
+						if err := ctx.Err(); err != nil {
+							return nil, err
+						}
+					}
 					if cur != nil && !sawStatus {
 						// Servers may omit per-property status; treat the member as valid.
 						cur.ok = true
@@ -1010,6 +1107,11 @@ func parseMultistatus(r io.Reader) ([]davResponse, error) {
 						out = append(out, *cur)
 						if len(out) > webdavMaxMultistatusMembers {
 							return nil, model.NewClassifiedError("WEBDAV_XML_TOO_LARGE", "WebDAV multi-status response has too many members", model.ErrProtocol)
+						}
+						if onProgress != nil && len(out) > lastReported && time.Since(lastEmit) >= 150*time.Millisecond {
+							lastEmit = time.Now()
+							lastReported = len(out)
+							onProgress(lastReported)
 						}
 					}
 					cur = nil

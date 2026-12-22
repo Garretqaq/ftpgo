@@ -118,6 +118,9 @@ func (p *sitePool) acquire(ctx context.Context) (protocol.Client, error) {
 	p.mu.Unlock()
 
 	if client != nil {
+		if p.dial.Site.Protocol == model.ProtocolWebDAV {
+			return client, nil
+		}
 		if err := client.Ping(ctx); err == nil {
 			return client, nil
 		}

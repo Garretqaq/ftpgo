@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"ftpgo/internal/model"
 	"ftpgo/internal/protocol"
@@ -35,8 +36,13 @@ type miniWebDAV struct {
 	pass   string
 	nonce  string
 
-	mu            sync.Mutex
-	lastPutLength int64
+	mu                      sync.Mutex
+	lastPutLength           int64
+	unauthorizedCount       int
+	lastPropfindPath        string
+	lastPropfindPrefer      string
+	lastPropfindBody        string
+	requireDirTrailingSlash bool
 
 	// reauthOnce simulates a rotating nonce: the first Depth: 1 PROPFIND that
 	// arrives with valid credentials is challenged again.
@@ -109,6 +115,9 @@ func (d *miniWebDAV) authorized(r *http.Response, w http.ResponseWriter, req *ht
 			}
 		}
 		w.Header().Set("WWW-Authenticate", `Basic realm="mini"`)
+		d.mu.Lock()
+		d.unauthorizedCount++
+		d.mu.Unlock()
 		w.WriteHeader(http.StatusUnauthorized)
 		return false
 	case "digest":
@@ -116,12 +125,18 @@ func (d *miniWebDAV) authorized(r *http.Response, w http.ResponseWriter, req *ht
 		if digest.IsDigest(auth) && d.checkDigest(req, auth) {
 			if d.reauthOnce && !d.reauthed && req.Method == "PROPFIND" && req.Header.Get("Depth") == "1" {
 				d.reauthed = true
+				d.mu.Lock()
+				d.unauthorizedCount++
+				d.mu.Unlock()
 				w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Digest realm="mini", nonce="%s", qop="auth", algorithm=MD5`, d.nonce))
 				w.WriteHeader(http.StatusUnauthorized)
 				return false
 			}
 			return true
 		}
+		d.mu.Lock()
+		d.unauthorizedCount++
+		d.mu.Unlock()
 		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Digest realm="mini", nonce="%s", qop="auth", algorithm=MD5`, d.nonce))
 		w.WriteHeader(http.StatusUnauthorized)
 		return false
@@ -159,13 +174,24 @@ func (d *miniWebDAV) serve(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case "PROPFIND":
-		if r.ContentLength == 0 {
+		bodyBytes, _ := io.ReadAll(r.Body)
+		d.mu.Lock()
+		d.lastPropfindPath = r.URL.Path
+		d.lastPropfindPrefer = r.Header.Get("Prefer")
+		d.lastPropfindBody = string(bodyBytes)
+		requireSlash := d.requireDirTrailingSlash
+		d.mu.Unlock()
+		if len(bodyBytes) == 0 {
 			// The adapter must resend its property request body after auth.
 			http.Error(w, "PROPFIND requires a body", http.StatusBadRequest)
 			return
 		}
 		if statErr != nil {
 			http.NotFound(w, r)
+			return
+		}
+		if requireSlash && st.IsDir() && !strings.HasSuffix(r.URL.Path, "/") {
+			http.Redirect(w, r, r.URL.Path+"/", http.StatusMovedPermanently)
 			return
 		}
 		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
@@ -584,5 +610,197 @@ func TestWebDAVClient_LargeDirectoryParsing(t *testing.T) {
 		if e.Size != 1 {
 			t.Fatalf("unexpected entry size for %s: %+v", e.Name, e)
 		}
+	}
+}
+
+func TestWebDAVClient_DigestAuthReusedWithoutExtra401(t *testing.T) {
+	dav, ts := newMiniWebDAV(t, "digest", "alice", "s3cret")
+	defer ts.Close()
+
+	if err := os.MkdirAll(filepath.Join(dav.root, "sub1"), 0o755); err != nil {
+		t.Fatalf("mkdir sub1: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dav.root, "sub2"), 0o755); err != nil {
+		t.Fatalf("mkdir sub2: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dav.root, "sub1", "a.txt"), []byte("a"), 0o644); err != nil {
+		t.Fatalf("seed a.txt: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dav.root, "sub2", "b.txt"), []byte("b"), 0o644); err != nil {
+		t.Fatalf("seed b.txt: %v", err)
+	}
+
+	site := webdavSite(ts.URL + "/dav/")
+	site.Username = "alice"
+	site.AllowInsecureTLS = true
+
+	c := protocol.NewWebDAVClient(protocol.DialOptions{
+		Site:    site,
+		Secrets: model.SiteSecrets{Password: "s3cret"},
+	})
+	ctx := context.Background()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatalf("Connect failed: %v", err)
+	}
+	defer c.Close()
+
+	dav.mu.Lock()
+	afterConnect := dav.unauthorizedCount
+	dav.mu.Unlock()
+	if afterConnect != 1 {
+		t.Fatalf("expected exactly 1 initial 401 challenge during Connect, got %d", afterConnect)
+	}
+
+	if entries, err := c.List(ctx, "/sub1"); err != nil || len(entries) != 1 || entries[0].Name != "a.txt" {
+		t.Fatalf("List(/sub1) failed: entries=%+v err=%v", entries, err)
+	}
+	if entries, err := c.List(ctx, "/sub2"); err != nil || len(entries) != 1 || entries[0].Name != "b.txt" {
+		t.Fatalf("List(/sub2) failed: entries=%+v err=%v", entries, err)
+	}
+	if _, err := c.Stat(ctx, "/sub1/a.txt"); err != nil {
+		t.Fatalf("Stat(/sub1/a.txt) failed: %v", err)
+	}
+
+	dav.mu.Lock()
+	afterLists := dav.unauthorizedCount
+	dav.mu.Unlock()
+	if afterLists != afterConnect {
+		t.Fatalf("expected cached Digest auth to avoid extra 401s, got %d -> %d", afterConnect, afterLists)
+	}
+}
+
+func TestWebDAVClient_DirectoryTrailingSlashAndMinimalPropfind(t *testing.T) {
+	dav, ts := newMiniWebDAV(t, "", "", "")
+	dav.requireDirTrailingSlash = true
+	defer ts.Close()
+
+	if err := os.MkdirAll(filepath.Join(dav.root, "sub1"), 0o755); err != nil {
+		t.Fatalf("mkdir sub1: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dav.root, "sub1", "file.txt"), []byte("ok"), 0o644); err != nil {
+		t.Fatalf("seed file.txt: %v", err)
+	}
+
+	c := protocol.NewWebDAVClient(protocol.DialOptions{Site: webdavSite(ts.URL + "/dav/")})
+	ctx := context.Background()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatalf("Connect failed: %v", err)
+	}
+	defer c.Close()
+
+	entries, err := c.List(ctx, "/sub1")
+	if err != nil || len(entries) != 1 || entries[0].Name != "file.txt" {
+		t.Fatalf("List(/sub1) failed: entries=%+v err=%v", entries, err)
+	}
+
+	dav.mu.Lock()
+	gotPath := dav.lastPropfindPath
+	gotPrefer := dav.lastPropfindPrefer
+	gotBody := dav.lastPropfindBody
+	dav.mu.Unlock()
+
+	if gotPath != "/dav/sub1/" {
+		t.Fatalf("expected trailing slash on directory PROPFIND, got %q", gotPath)
+	}
+	if gotPrefer != "return=minimal" {
+		t.Fatalf("expected Prefer: return=minimal, got %q", gotPrefer)
+	}
+	if strings.Contains(gotBody, "displayname") {
+		t.Fatalf("expected PROPFIND body to omit unused displayname, got %s", gotBody)
+	}
+}
+
+func TestWebDAVClient_ListWithProgressAndCancel(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Depth") == "0" {
+			w.WriteHeader(http.StatusMultiStatus)
+			_, _ = io.WriteString(w, `<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:">`)
+			writeDAVEntry(w, r.URL.Path, true, 0, "Mon, 02 Jan 2006 15:04:05 GMT")
+			_, _ = io.WriteString(w, `</d:multistatus>`)
+			return
+		}
+		flusher, _ := w.(http.Flusher)
+		w.WriteHeader(http.StatusMultiStatus)
+		_, _ = io.WriteString(w, `<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:">`)
+		writeDAVEntry(w, r.URL.Path, true, 0, "Mon, 02 Jan 2006 15:04:05 GMT")
+		for i := 0; i < 20; i++ {
+			writeDAVEntry(w, fmt.Sprintf("%sitem_%02d.txt", r.URL.Path, i), false, 1, "Mon, 02 Jan 2006 15:04:05 GMT")
+			if flusher != nil {
+				flusher.Flush()
+			}
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(15 * time.Millisecond):
+			}
+		}
+		_, _ = io.WriteString(w, `</d:multistatus>`)
+	}))
+	defer ts.Close()
+
+	c := protocol.NewWebDAVClient(protocol.DialOptions{Site: webdavSite(ts.URL + "/dav/")})
+	var _ protocol.ListProgressClient = c
+
+	ctx := context.Background()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatalf("Connect failed: %v", err)
+	}
+	defer c.Close()
+
+	var progressCalls []int
+	entries, err := c.ListWithProgress(ctx, "/", func(loaded int) {
+		progressCalls = append(progressCalls, loaded)
+	})
+	if err != nil {
+		t.Fatalf("ListWithProgress failed: %v", err)
+	}
+	if len(entries) != 20 {
+		t.Fatalf("expected 20 entries, got %d", len(entries))
+	}
+	if len(progressCalls) == 0 {
+		t.Fatalf("expected at least one progress callback during streamed PROPFIND")
+	}
+
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		cancel()
+	}()
+	if _, err := c.ListWithProgress(cancelCtx, "/", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}
+
+func TestWebDAVClient_OversizedMultistatusReturnsTooLarge(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusMultiStatus)
+		_, _ = io.WriteString(w, `<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:">`)
+		if r.Header.Get("Depth") == "0" {
+			writeDAVEntry(w, r.URL.Path, true, 0, "Mon, 02 Jan 2006 15:04:05 GMT")
+			_, _ = io.WriteString(w, `</d:multistatus>`)
+			return
+		}
+		chunk := strings.Repeat("a", 64<<10)
+		// Stream slightly over 32 MiB.
+		for written := 0; written < (33 << 20); written += len(chunk) {
+			if _, err := io.WriteString(w, "<!--"+chunk+"-->"); err != nil {
+				return
+			}
+		}
+		_, _ = io.WriteString(w, `</d:multistatus>`)
+	}))
+	defer ts.Close()
+
+	c := protocol.NewWebDAVClient(protocol.DialOptions{Site: webdavSite(ts.URL + "/dav/")})
+	ctx := context.Background()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatalf("Connect failed: %v", err)
+	}
+	defer c.Close()
+
+	_, err := c.List(ctx, "/")
+	var appErr *model.AppError
+	if !errors.As(err, &appErr) || appErr.Code != "WEBDAV_XML_TOO_LARGE" {
+		t.Fatalf("expected WEBDAV_XML_TOO_LARGE, got %v", err)
 	}
 }
