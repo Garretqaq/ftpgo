@@ -30,12 +30,20 @@ func FindUpdaterBinary() (string, error) {
 	if resolved, resolveErr := filepath.EvalSymlinks(exe); resolveErr == nil {
 		exe = resolved
 	}
+	return findUpdaterBinaryFor(exe)
+}
+
+func findUpdaterBinaryFor(exe string) (string, error) {
 	candidates := []string{filepath.Join(filepath.Dir(exe), UpdaterBinaryName())}
-	// Windows installers put helper binaries in the same directory, macOS in
-	// Contents/MacOS, Linux next to the app binary; the first candidate covers all
-	// three, the rest are defensive fallbacks.
+	// Windows and Linux ship helper binaries next to the app executable. On
+	// macOS, mygo stages platform resources into Contents/Resources (and signs
+	// executables there); Contents/MacOS stays as a fallback.
 	if bundle := appBundleOf(exe); bundle != "" {
-		candidates = append(candidates, filepath.Join(bundle, "Contents", "MacOS", UpdaterBinaryName()))
+		candidates = append(
+			candidates,
+			filepath.Join(bundle, "Contents", "Resources", UpdaterBinaryName()),
+			filepath.Join(bundle, "Contents", "MacOS", UpdaterBinaryName()),
+		)
 	}
 	for _, candidate := range candidates {
 		if fileExists(candidate) {
@@ -65,6 +73,7 @@ func SpawnUpdater(ctx context.Context, updateRoot, txID, updaterPath string) err
 		return newErrorf(CodePermissionDenied, "cannot make the updater executable").WithCause(err)
 	}
 	cmd := updaterCommand(local, txID)
+	detachCmd(cmd)
 	cmd.Env = updaterEnv()
 	if err := cmd.Start(); err != nil {
 		return newErrorf(CodeInternal, "cannot start the updater process").WithCause(err)

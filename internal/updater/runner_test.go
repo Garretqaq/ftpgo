@@ -413,3 +413,79 @@ func TestRunnerLockPreventsConcurrentInstall(t *testing.T) {
 		t.Fatal("a locked transaction must not be installed")
 	}
 }
+
+func TestRunnerWaitsForCallerPIDBeforeSwap(t *testing.T) {
+	root := t.TempDir()
+	ring, priv, keyID := testKeyPair(t)
+	tx, store := prepareRunnableTx(t, root, keyID, priv)
+	if _, err := store.Update(tx.ID, func(t *Transaction) error {
+		t.CallerPID = 99999
+		return nil
+	}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+
+	t.Run("proceeds once caller exits", func(t *testing.T) {
+		ops := &fakeOps{root: root, answerHealth: true}
+		deps := runnerDeps(root, ring, ops)
+		waitedPID := 0
+		deps.WaitExit = func(_ context.Context, pid int, _ time.Duration) bool {
+			waitedPID = pid
+			return true
+		}
+		if err := deps.Run(context.Background(), tx.ID); err != nil {
+			t.Fatalf("run: %v", err)
+		}
+		if waitedPID != 99999 {
+			t.Fatalf("waited pid = %d, want 99999", waitedPID)
+		}
+		if ops.swaps != 1 {
+			t.Fatalf("swaps = %d, want 1", ops.swaps)
+		}
+	})
+
+	t.Run("fails cleanly when caller stays alive", func(t *testing.T) {
+		tx2, store2 := prepareRunnableTx(t, root, keyID, priv)
+		if _, err := store2.Update(tx2.ID, func(t *Transaction) error {
+			t.CallerPID = 99998
+			return nil
+		}); err != nil {
+			t.Fatalf("update: %v", err)
+		}
+		ops := &fakeOps{root: root, answerHealth: true}
+		deps := runnerDeps(root, ring, ops)
+		deps.WaitExit = func(context.Context, int, time.Duration) bool { return false }
+		err := deps.Run(context.Background(), tx2.ID)
+		if err == nil || !IsCode(err, CodeBusy) {
+			t.Fatalf("expected busy error, got %v", err)
+		}
+		if ops.swaps != 0 {
+			t.Fatal("must not swap while caller process is still alive")
+		}
+		final, _ := store2.Load(tx2.ID)
+		if final.State != TxFailed || final.ErrorCode != CodeBusy {
+			t.Fatalf("unexpected final state %+v", final)
+		}
+	})
+}
+
+func TestRunnerRefusesToReinstallManualTransaction(t *testing.T) {
+	root := t.TempDir()
+	ring, priv, keyID := testKeyPair(t)
+	tx, store := prepareRunnableTx(t, root, keyID, priv)
+	if _, err := store.Update(tx.ID, func(t *Transaction) error {
+		t.State = TxManual
+		t.ErrorMessage = "needs manual reinstall"
+		return nil
+	}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	ops := &fakeOps{root: root, answerHealth: true}
+	err := runnerDeps(root, ring, ops).Run(context.Background(), tx.ID)
+	if err == nil || !IsCode(err, CodeManualIntervention) {
+		t.Fatalf("expected manual intervention error, got %v", err)
+	}
+	if ops.stages != 0 || ops.swaps != 0 {
+		t.Fatal("manual transaction must not be re-installed")
+	}
+}

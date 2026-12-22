@@ -36,18 +36,21 @@ func NewRunnerDeps(root string, keys KeyRing) RunnerDeps {
 	return RunnerDeps{
 		Root:            root,
 		Keys:            keys,
-		Ops:             NewPlatformOps(runtime.GOOS, OpsOptions{}),
 		WaitExit:        waitProcessExit,
 		HealthTimeout:   HealthCheckTimeout,
 		RollbackTimeout: RollbackHealthCheckTimeout,
 	}
 }
 
-func (d RunnerDeps) ops() PlatformOps {
+func (d RunnerDeps) opsFor(tx *Transaction) PlatformOps {
 	if d.Ops != nil {
 		return d.Ops
 	}
-	return NewPlatformOps(runtime.GOOS, OpsOptions{})
+	var opts OpsOptions
+	if tx != nil {
+		opts.TargetPath = tx.TargetPath
+	}
+	return NewPlatformOps(runtime.GOOS, opts)
 }
 
 func (d RunnerDeps) waitExit() func(context.Context, int, time.Duration) bool {
@@ -103,6 +106,12 @@ func (d RunnerDeps) Run(ctx context.Context, txID string) error {
 		return d.resumePendingHealth(ctx, store, tx)
 	case TxInstalling, TxRollingBack:
 		return d.rollback(ctx, store, tx, 0, newErrorf(CodeManualIntervention, "the update was interrupted; restoring the previous version"))
+	case TxManual:
+		msg := tx.ErrorMessage
+		if msg == "" {
+			msg = "the update requires manual intervention"
+		}
+		return newErrorf(CodeManualIntervention, "%s", msg)
 	}
 	return d.install(ctx, store, tx)
 }
@@ -115,23 +124,32 @@ func (d RunnerDeps) install(ctx context.Context, store *TransactionStore, tx *Tr
 	if err := verifyTransaction(dir, tx, d.Keys); err != nil {
 		return d.fail(store, tx, err)
 	}
-	cap, err := d.ops().Probe(ctx, tx.Asset, filepath.Join(dir, assetFinalName))
+	if d.Ops == nil && tx.TargetPath != "" && IsWithin(d.Root, tx.TargetPath) {
+		return d.fail(store, tx, newErrorf(CodeTransactionInvalid, "target path cannot reside inside the update directory"))
+	}
+	ops := d.opsFor(tx)
+	cap, err := ops.Probe(ctx, tx.Asset, filepath.Join(dir, assetFinalName))
 	if err != nil {
 		return d.fail(store, tx, err)
 	}
 	if !cap.Supported {
 		return d.fail(store, tx, NewError(cap.ReasonCode, cap.Reason))
 	}
-	staged, err := d.ops().Stage(ctx, tx, dir)
+	staged, err := ops.Stage(ctx, tx, dir)
 	if err != nil {
 		return d.fail(store, tx, err)
+	}
+	if tx.CallerPID > 0 && tx.CallerPID != os.Getpid() {
+		if !d.waitExit()(ctx, tx.CallerPID, ExitTimeout) {
+			return d.fail(store, tx, newErrorf(CodeBusy, "the running application did not exit in time"))
+		}
 	}
 	tx.TargetPath = staged.TargetPath
 	tx.BackupPath = staged.BackupPath
 	if err := d.setState(store, tx, TxInstalling); err != nil {
 		return err
 	}
-	if err := d.ops().Swap(ctx, tx, dir, staged); err != nil {
+	if err := ops.Swap(ctx, tx, dir, staged); err != nil {
 		return d.rollback(ctx, store, tx, 0, err)
 	}
 	challenge, err := NewChallenge()
@@ -149,7 +167,7 @@ func (d RunnerDeps) install(ctx context.Context, store *TransactionStore, tx *Tr
 	}); err != nil {
 		return d.rollback(ctx, store, tx, 0, err)
 	}
-	pid, err := d.ops().Launch(ctx, tx)
+	pid, err := ops.Launch(ctx, tx)
 	if err != nil {
 		return d.rollback(ctx, store, tx, 0, err)
 	}
@@ -163,7 +181,7 @@ func (d RunnerDeps) resumePendingHealth(ctx context.Context, store *TransactionS
 	if err != nil {
 		return err
 	}
-	pid, launchErr := d.ops().Launch(ctx, tx)
+	pid, launchErr := d.opsFor(tx).Launch(ctx, tx)
 	if launchErr != nil {
 		return d.rollback(ctx, store, tx, 0, launchErr)
 	}
@@ -206,7 +224,7 @@ func (d RunnerDeps) rollback(ctx context.Context, store *TransactionStore, tx *T
 	if err := d.setState(store, tx, TxRollingBack); err != nil {
 		return err
 	}
-	if err := d.ops().Restore(ctx, tx, dir); err != nil {
+	if err := d.opsFor(tx).Restore(ctx, tx, dir); err != nil {
 		tx.ErrorCode = CodeRollbackFailed
 		tx.ErrorMessage = messageOf(err)
 		if saveErr := d.setState(store, tx, TxManual); saveErr != nil {
@@ -246,7 +264,7 @@ func (d RunnerDeps) verifyRestored(ctx context.Context, store *TransactionStore,
 	}); err != nil {
 		return err
 	}
-	pid, err := d.ops().LaunchRestored(ctx, tx)
+	pid, err := d.opsFor(tx).LaunchRestored(ctx, tx)
 	if err != nil {
 		return err
 	}

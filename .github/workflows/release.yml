@@ -138,30 +138,10 @@ jobs:
           bun install --frozen-lockfile
           bun run build:web
 
-      # The DMG is created after the updater helper is inside the bundle and the
-      # bundle is signed, so the hash published in the manifest describes the
-      # exact bytes users download.
-      - name: Build app bundles
-        run: |
-          ./node_modules/.bin/mygo build \
-            -skip-build-command \
-            -version "$VERSION" \
-            -skip-dmg \
-            -platform "darwin/arm64,darwin/amd64" \
-            -o build
-
-      - name: Build and place the updater helper
-        run: |
-          set -euo pipefail
-          for arch in arm64 amd64; do
-            app="$(find "build/darwin-${arch}" -maxdepth 1 -name '*.app' -type d | head -n 1)"
-            [ -n "$app" ] || { echo "no .app for darwin/${arch}" >&2; exit 1; }
-            GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags "-s -w" \
-              -o "$app/Contents/MacOS/ftpgo-updater" ./cmd/ftpgo-updater
-            chmod +x "$app/Contents/MacOS/ftpgo-updater"
-            ./scripts/verify_artifacts.sh darwin "$arch" "build/darwin-${arch}" "$VERSION"
-          done
-
+      # Stage the updater helper into resources/darwin-<arch> before running
+      # `mygo build`, so mygo copies it into Contents/Resources, signs nested
+      # code before the bundle, notarizes/staples the app, builds the styled
+      # drag-to-Applications DMG, and signs/notarizes the DMG in one pass.
       - name: Import the Developer ID certificate
         if: env.MACOS_SIGNING_IDENTITY != ''
         run: |
@@ -176,34 +156,47 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_pw" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           rm -f "$RUNNER_TEMP/cert.p12"
+          if [ -n "$APPLE_ID" ]; then
+            xcrun notarytool store-credentials "ftpgo-notary" \
+              --keychain "$keychain" \
+              --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_PASSWORD"
+            echo "MYGO_NOTARIZE_PROFILE=ftpgo-notary" >> "$GITHUB_ENV"
+            echo "MYGO_NOTARIZE_KEYCHAIN=${keychain}" >> "$GITHUB_ENV"
+          fi
 
-      - name: Sign the bundles
-        if: env.MACOS_SIGNING_IDENTITY != ''
+      - name: Stage the updater helper as a platform resource
         run: |
           set -euo pipefail
           for arch in arm64 amd64; do
-            app="$(find "build/darwin-${arch}" -maxdepth 1 -name '*.app' -type d | head -n 1)"
-            # Sign the nested helper first, then the bundle that contains it.
-            codesign --force --options runtime --timestamp --sign "$MACOS_SIGNING_IDENTITY" \
-              "$app/Contents/MacOS/ftpgo-updater"
-            codesign --force --deep --options runtime --timestamp --sign "$MACOS_SIGNING_IDENTITY" "$app"
-            codesign --verify --strict --deep "$app"
-            if ! codesign -dvv "$app" 2>&1 | grep -q "Authority=Developer ID Application"; then
-              echo "error: ${app} is not signed with a Developer ID" >&2
-              exit 1
-            fi
+            mkdir -p "resources/darwin-${arch}"
+            GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags "-s -w" \
+              -o "resources/darwin-${arch}/ftpgo-updater" ./cmd/ftpgo-updater
+            chmod +x "resources/darwin-${arch}/ftpgo-updater"
           done
 
-      - name: Notarize the apps
-        if: env.MACOS_SIGNING_IDENTITY != '' && env.APPLE_ID != ''
+      - name: Build macOS apps & DMGs
         run: |
           set -euo pipefail
+          ./node_modules/.bin/mygo build \
+            -skip-build-command \
+            -version "$VERSION" \
+            -sign "${MACOS_SIGNING_IDENTITY:--}" \
+            -platform "darwin/arm64,darwin/amd64" \
+            -o build
           for arch in arm64 amd64; do
-            app="$(find "build/darwin-${arch}" -maxdepth 1 -name '*.app' -type d | head -n 1)"
-            ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/ftpgo-${arch}.zip"
-            xcrun notarytool submit "$RUNNER_TEMP/ftpgo-${arch}.zip" \
-              --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" -p "$APPLE_APP_PASSWORD" --wait
-            xcrun stapler staple "$app"
+            dir="build/darwin-${arch}"
+            ./scripts/verify_artifacts.sh darwin "$arch" "$dir" "$VERSION"
+            if [ -n "$MACOS_SIGNING_IDENTITY" ]; then
+              app="$(find "$dir" -maxdepth 1 -name '*.app' -type d | head -n 1)"
+              dmg="$(find "$dir" -maxdepth 1 -name '*.dmg' | head -n 1)"
+              if ! codesign -dvv "$app" 2>&1 | grep -q "Authority=Developer ID Application"; then
+                echo "error: ${app} is not signed with a Developer ID" >&2
+                exit 1
+              fi
+              codesign --verify --strict "$dmg"
+            fi
           done
 
       - name: Package macOS release assets
@@ -213,21 +206,11 @@ jobs:
           for arch in arm64 amd64; do
             dir="build/darwin-${arch}"
             app="$(find "$dir" -maxdepth 1 -name '*.app' -type d | head -n 1)"
+            dmg="$(find "$dir" -maxdepth 1 -name '*.dmg' | head -n 1)"
+            [ -n "$app" ] || { echo "no .app for darwin/${arch}" >&2; exit 1; }
+            [ -n "$dmg" ] || { echo "no .dmg for darwin/${arch}" >&2; exit 1; }
             ditto -c -k --sequesterRsrc --keepParent "$app" "release-assets/ftpgo-${VERSION}-darwin-${arch}.zip"
-
-            # Always publish a disk image: dragging the app to Applications is what
-            # macOS users expect. Without a Developer ID it is unsigned, so Gatekeeper
-            # asks for confirmation on first launch (the release notes say so).
-            dmg="release-assets/ftpgo-${VERSION}-darwin-${arch}.dmg"
-            hdiutil create -volname "FtpGo" -srcfolder "$app" -ov -format UDZO "$dmg"
-            if [ -n "$MACOS_SIGNING_IDENTITY" ]; then
-              codesign --force --timestamp --sign "$MACOS_SIGNING_IDENTITY" "$dmg"
-              if [ -n "$APPLE_ID" ]; then
-                xcrun notarytool submit "$dmg" \
-                  --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" -p "$APPLE_APP_PASSWORD" --wait
-                xcrun stapler staple "$dmg"
-              fi
-            fi
+            cp "$dmg" "release-assets/ftpgo-${VERSION}-darwin-${arch}.dmg"
           done
           ls -lh release-assets/
 
@@ -452,7 +435,7 @@ jobs:
 
           > **未签名产物提示**：本轮 macOS / Windows 资产没有平台原生签名。macOS 首次打开请右键选择「打开」，
           > 或在「系统设置 → 隐私与安全性」中允许；Windows 可能出现 SmartScreen 提示，选择「更多信息 → 仍要运行」。
-          > 自动更新仅对 Linux 便携版启用。
+          > macOS 与 Linux 便携版支持应用内自动更新（由发布清单 Ed25519 签名与 SHA-256 校验保护）；Windows 暂需手动下载安装包。
           MD
           fi
           cat release-notes.md
@@ -502,12 +485,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # A platform is only advertised as auto-installable when its native
-          # signature can actually be verified by the client (design Q16, Q88).
-          AUTO_INSTALL="linux"
-          if [ -n "$MACOS_SIGNING_IDENTITY" ]; then
-            AUTO_INSTALL="${AUTO_INSTALL},darwin"
-          fi
+          # macOS app bundles and Linux portable archives are verified by the
+          # compiled-in Ed25519 manifest signature and SHA-256 (plus strict
+          # `codesign --verify --deep` and bundle-id/downgrade checks on macOS).
+          # Windows stays manual until its installer supports verified rollback.
+          AUTO_INSTALL="linux,darwin"
           echo "auto-install platforms: ${AUTO_INSTALL}"
 
           KEY_ID="${UPDATE_SIGNING_KEY_ID:-release-1}"

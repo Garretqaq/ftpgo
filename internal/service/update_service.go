@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -35,13 +34,14 @@ const (
 type UpdateService struct {
 	app *AppContainer
 
-	mu         sync.Mutex
-	notified   map[string]bool
-	checking   bool
-	stopCh     chan struct{}
-	stopOnce   sync.Once
-	schedWG    sync.WaitGroup
-	schedStart bool
+	mu          sync.Mutex
+	notified    map[string]bool
+	checking    bool
+	stopCh      chan struct{}
+	schedCancel context.CancelFunc
+	stopOnce    sync.Once
+	schedWG     sync.WaitGroup
+	schedStart  bool
 }
 
 // NewUpdateService builds the facade for the MyGo binding layer.
@@ -195,9 +195,8 @@ func (s *UpdateService) OpenReleasePage() error {
 	if st.ReleaseURL != "" {
 		target = st.ReleaseURL
 	}
-	u, err := url.Parse(target)
-	if err != nil || u.Scheme != "https" || u.Hostname() != "github.com" {
-		return updater.NewError(updater.CodeManifestInvalid, "release URL is not a trusted GitHub page")
+	if err := updater.ValidateReleasePageURL(target); err != nil {
+		return updater.NewError(updater.CodeManifestInvalid, "release URL is not a trusted GitHub page").WithCause(err)
 	}
 	return openExternalURL(target)
 }
@@ -212,6 +211,8 @@ func (s *UpdateService) StartBackgroundChecks() {
 	}
 	s.schedStart = true
 	s.stopCh = make(chan struct{})
+	schedCtx, cancel := context.WithCancel(context.Background())
+	s.schedCancel = cancel
 	stop := s.stopCh
 	s.mu.Unlock()
 
@@ -225,6 +226,10 @@ func (s *UpdateService) StartBackgroundChecks() {
 				return
 			case <-time.After(delay):
 			}
+			if s.app.Updates == nil {
+				delay = disabledPollInterval
+				continue
+			}
 			cfg, err := s.app.Settings.Load()
 			if err != nil {
 				delay = disabledPollInterval
@@ -234,7 +239,7 @@ func (s *UpdateService) StartBackgroundChecks() {
 				delay = disabledPollInterval
 				continue
 			}
-			status, err := s.app.Updates.Check(context.Background())
+			status, err := s.app.Updates.Check(schedCtx)
 			if err == nil {
 				s.afterCheck(status)
 			}
@@ -247,7 +252,11 @@ func (s *UpdateService) StartBackgroundChecks() {
 func (s *UpdateService) StopBackgroundChecks() {
 	s.mu.Lock()
 	stop := s.stopCh
+	cancel := s.schedCancel
 	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	if stop != nil {
 		s.stopOnce.Do(func() { close(stop) })
 	}
@@ -271,5 +280,6 @@ func openExternalURL(target string) error {
 	if err := cmd.Start(); err != nil {
 		return updater.NewError(updater.CodeInternal, fmt.Sprintf("cannot open %s", target)).WithCause(err)
 	}
+	go func() { _ = cmd.Wait() }()
 	return nil
 }

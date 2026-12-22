@@ -2,6 +2,7 @@ package updater
 
 import (
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -34,7 +35,7 @@ func NewGitHubHTTPClient() *http.Client {
 			if req.URL.Scheme != "https" {
 				return newErrorf(CodeNetworkUnavailable, "redirect must keep using https")
 			}
-			host := req.URL.Hostname()
+			host := strings.ToLower(req.URL.Hostname())
 			for _, h := range allowed {
 				if host == h {
 					return nil

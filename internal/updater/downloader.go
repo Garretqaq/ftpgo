@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"net/http"
 	"os"
@@ -113,13 +112,6 @@ func Download(ctx context.Context, req DownloadRequest) (DownloadResult, error) 
 		return DownloadResult{}, err
 	}
 
-	hasher := sha256.New()
-	if offset > 0 {
-		if err := hashExisting(hasher, partPath); err != nil {
-			return DownloadResult{}, err
-		}
-	}
-
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.DownloadURL, nil)
 	if err != nil {
 		return DownloadResult{}, newErrorf(CodeNetworkUnavailable, "cannot build the download request").WithCause(err)
@@ -143,7 +135,6 @@ func Download(ctx context.Context, req DownloadRequest) (DownloadResult, error) 
 	case http.StatusOK:
 		// Full body: either a fresh download or the server refused the range.
 		offset = 0
-		hasher = sha256.New()
 	case http.StatusPartialContent:
 		if offset == 0 {
 			return DownloadResult{}, newErrorf(CodeAssetMismatch, "server sent a partial body for a full request")
@@ -197,7 +188,6 @@ func Download(ctx context.Context, req DownloadRequest) (DownloadResult, error) 
 				_ = f.Close()
 				return DownloadResult{}, mapIOError(err, "cannot write the update file")
 			}
-			_, _ = hasher.Write(buf[:n])
 			written += int64(n)
 			if written > asset.Size {
 				_ = f.Close()
@@ -320,16 +310,6 @@ func readDoneMarker(dir string, asset Asset) (bool, error) {
 		return false, err
 	}
 	return marker.AssetID == asset.GitHubAssetID && marker.Size == asset.Size && marker.SHA256 == asset.SHA256, nil
-}
-
-func hashExisting(h hash.Hash, path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	_, err = io.Copy(h, f)
-	return err
 }
 
 func fileSHA256(path string) (string, error) {

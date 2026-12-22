@@ -10,13 +10,19 @@ import (
 	"unsafe"
 )
 
+// detachCmd puts a child process in its own process group so it survives the
+// parent exiting.
+func detachCmd(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP | 0x00000008, // DETACHED_PROCESS
+	}
+}
+
 // startDetached starts a new process with its own process group so it survives
 // the updater exiting.
 func startDetached(path string, args ...string) (int, error) {
 	cmd := exec.Command(path, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP | 0x00000008, // DETACHED_PROCESS
-	}
+	detachCmd(cmd)
 	if err := cmd.Start(); err != nil {
 		return 0, err
 	}

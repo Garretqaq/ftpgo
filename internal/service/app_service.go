@@ -48,6 +48,9 @@ func (a *AppService) UpdateSettings(cfg model.AppSettings) (model.AppSettings, e
 		return model.AppSettings{}, err
 	}
 	a.app.Transfer.SetDefaultMaxConcurrency(cfg.MaxConcurrency)
+	if a.app.Updates != nil {
+		a.app.Updates.SetIgnoredVersion(cfg.UpdateIgnoredVersion)
+	}
 	if a.app.Window() != nil {
 		applyThemeSource(cfg.Theme)
 	}

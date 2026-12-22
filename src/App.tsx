@@ -136,7 +136,10 @@ export const App: React.FC = () => {
         "info",
         dict.updates.notifyAvailable.replace("{version}", payload.version),
         dict.updates.viewDetails,
-        () => store.setActiveNav("settings"),
+        () => {
+          store.setSettingsCategory("updates");
+          store.setActiveNav("settings");
+        },
       );
     });
 

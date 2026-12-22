@@ -321,6 +321,13 @@ func TestManagerClearDownload(t *testing.T) {
 	if fileExists(filepath.Join(downloadDir, assetPartName)) {
 		t.Fatal("partial download was not removed")
 	}
+	st := fx.manager.Snapshot()
+	if !st.InstallSupported {
+		t.Fatalf("expected InstallSupported to stay true after clearing download, got %+v", st)
+	}
+	if st.Download.TotalBytes != fx.asset.Size {
+		t.Fatalf("expected TotalBytes %d after clearing download, got %d", fx.asset.Size, st.Download.TotalBytes)
+	}
 }
 
 func TestManagerProbeInstallReflectsPlatformSupport(t *testing.T) {
@@ -366,6 +373,9 @@ func TestManagerSpawnFailureMarksTransactionFailed(t *testing.T) {
 	}
 	if tx.State != TxFailed || tx.ErrorCode != CodeInstallNotSupported {
 		t.Fatalf("unexpected transaction %+v", tx)
+	}
+	if st := fx.manager.Snapshot(); st.Phase != PhaseFailed || st.ErrorCode != CodeInstallNotSupported {
+		t.Fatalf("expected manager status to transition to failed, got %+v", st)
 	}
 }
 
@@ -426,5 +436,38 @@ func TestManagerRefusesCheckWhileDownloading(t *testing.T) {
 	}()
 	if _, err := fx.manager.Check(context.Background()); err == nil || !IsCode(err, CodeBusy) {
 		t.Fatalf("expected a busy error, got %v", err)
+	}
+}
+
+func TestManagerReconcileIgnoresStaleFailureForOlderOrMatchingTarget(t *testing.T) {
+	allowTestServer(t)
+	fx := newManagerFixture(t)
+	txStore := NewTransactionStore(fx.root)
+	id, _ := NewTransactionID()
+	tx := &Transaction{
+		ID:             id,
+		Token:          "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		State:          TxFailed,
+		CurrentVersion: "0.2.0",
+		TargetVersion:  "0.3.0",
+		ErrorCode:      CodeInternal,
+		ErrorMessage:   "boom",
+		Asset:          fx.asset,
+	}
+	if err := txStore.Create(tx); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	fx.manager.setStatus(func(st *Status) {
+		st.Phase = PhaseFailed
+		st.TargetVersion = "0.3.0"
+		st.ErrorCode = CodeInternal
+		st.ErrorMessage = "boom"
+	})
+	if err := fx.manager.Reconcile("0.3.0"); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	st := fx.manager.Snapshot()
+	if st.Phase == PhaseFailed || st.ErrorCode != "" {
+		t.Fatalf("stale failure should be cleared when running target version, got %+v", st)
 	}
 }

@@ -1,6 +1,8 @@
 package updater
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -41,4 +43,59 @@ func TestFindUpdaterBinaryReportsMissingHelper(t *testing.T) {
 	} else if !IsCode(err, CodeInstallNotSupported) {
 		t.Fatalf("unexpected error kind: %v", err)
 	}
+}
+
+func TestFindUpdaterBinaryForMacOSBundle(t *testing.T) {
+	name := UpdaterBinaryName()
+	put := func(path string, data []byte) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", path, err)
+		}
+		writeFile(t, path, data)
+	}
+
+	t.Run("finds helper in Contents/Resources", func(t *testing.T) {
+		root := t.TempDir()
+		exe := filepath.Join(root, "FtpGo.app", "Contents", "MacOS", "FtpGo")
+		want := filepath.Join(root, "FtpGo.app", "Contents", "Resources", name)
+		put(exe, []byte("app"))
+		put(want, []byte("updater"))
+
+		got, err := findUpdaterBinaryFor(exe)
+		if err != nil {
+			t.Fatalf("findUpdaterBinaryFor: %v", err)
+		}
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("falls back to Contents/MacOS", func(t *testing.T) {
+		root := t.TempDir()
+		exe := filepath.Join(root, "FtpGo.app", "Contents", "MacOS", "FtpGo")
+		want := filepath.Join(root, "FtpGo.app", "Contents", "MacOS", name)
+		put(exe, []byte("app"))
+		put(want, []byte("updater"))
+
+		got, err := findUpdaterBinaryFor(exe)
+		if err != nil {
+			t.Fatalf("findUpdaterBinaryFor: %v", err)
+		}
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("reports missing helper", func(t *testing.T) {
+		root := t.TempDir()
+		exe := filepath.Join(root, "FtpGo.app", "Contents", "MacOS", "FtpGo")
+		put(exe, []byte("app"))
+
+		if got, err := findUpdaterBinaryFor(exe); err == nil {
+			t.Fatalf("expected error, got %q", got)
+		} else if !IsCode(err, CodeInstallNotSupported) {
+			t.Fatalf("unexpected error kind: %v", err)
+		}
+	})
 }

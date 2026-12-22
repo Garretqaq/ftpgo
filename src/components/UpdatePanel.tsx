@@ -126,12 +126,13 @@ export const UpdatePanel: React.FC = () => {
     }
   };
 
-  const phaseTone =
+  const phaseToneClass =
     phase === "failed" || phase === "manual_intervention"
       ? "text-rose-600 dark:text-rose-400"
       : phase === "update_available" || phase === "ready_to_install"
         ? "text-sky-600 dark:text-sky-400"
-        : "var(--text-secondary)";
+        : "";
+  const phaseToneStyle = phaseToneClass ? undefined : { color: "var(--text-secondary)" };
 
   return (
     <>
@@ -191,7 +192,7 @@ export const UpdatePanel: React.FC = () => {
                 {status?.targetVersion ? ` → ${status.targetVersion}` : ""}
               </div>
             </div>
-            <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: phaseTone }}>
+            <div className={`flex items-center gap-2 text-xs font-semibold ${phaseToneClass}`} style={phaseToneStyle}>
               {phase === "up_to_date" && <Check className="w-3.5 h-3.5" />}
               {(phase === "failed" || phase === "manual_intervention") && <AlertTriangle className="w-3.5 h-3.5" />}
               <span>{phaseLabel}</span>
@@ -251,7 +252,7 @@ export const UpdatePanel: React.FC = () => {
           <div className="flex flex-wrap gap-2 pt-1">
             <button
               type="button"
-              disabled={busy || phase === "checking" || phase === "installing"}
+              disabled={busy || phase === "checking" || phase === "downloading" || phase === "installing"}
               onClick={() => void runAction(checkForUpdate)}
               className="ftpgo-btn-secondary h-8 px-3.5 rounded-lg text-xs font-medium cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
             >
@@ -272,25 +273,31 @@ export const UpdatePanel: React.FC = () => {
             )}
 
             {phase === "downloading" && (
-              <>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void runAction(cancelUpdateDownload)}
-                  className="ftpgo-btn-secondary h-8 px-3.5 rounded-lg text-xs font-medium cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  <span>{dict.updates.cancelDownload}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void runAction(clearUpdateDownload)}
-                  className="ftpgo-btn-secondary h-8 px-3.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50"
-                >
-                  {dict.updates.clearDownload}
-                </button>
-              </>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runAction(cancelUpdateDownload)}
+                className="ftpgo-btn-secondary h-8 px-3.5 rounded-lg text-xs font-medium cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>{dict.updates.cancelDownload}</span>
+              </button>
+            )}
+
+            {(phase === "downloading" || phase === "ready_to_install" || status?.download.state === "paused") && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void runAction(async () => {
+                    setPlan(null);
+                    await clearUpdateDownload();
+                  })
+                }
+                className="ftpgo-btn-secondary h-8 px-3.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50"
+              >
+                {dict.updates.clearDownload}
+              </button>
             )}
 
             {phase === "ready_to_install" && (

@@ -10,11 +10,17 @@ import (
 	"time"
 )
 
+// detachCmd puts a child process in its own session so it survives the parent
+// exiting.
+func detachCmd(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+}
+
 // startDetached starts a new process in its own session so it survives the
 // updater exiting.
 func startDetached(path string, args ...string) (int, error) {
 	cmd := exec.Command(path, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	detachCmd(cmd)
 	if err := cmd.Start(); err != nil {
 		return 0, err
 	}

@@ -54,6 +54,9 @@ type Transaction struct {
 	// TargetPath is the application location the installer resolved. The updater
 	// re-validates it before touching the file system.
 	TargetPath string `json:"targetPath,omitempty"`
+	// CallerPID is the PID of the app process that launched this update so the
+	// updater waits for it to exit before swapping files.
+	CallerPID int `json:"callerPid,omitempty"`
 	// BackupPath is the transaction-relative name of the previous installation.
 	BackupPath   string `json:"backupPath,omitempty"`
 	Challenge    string `json:"challenge,omitempty"`

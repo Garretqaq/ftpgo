@@ -50,6 +50,7 @@ func (execRunner) Run(ctx context.Context, name string, args ...string) (string,
 // OpsOptions carries the injectable seams of the platform installers.
 type OpsOptions struct {
 	ExecutablePath string
+	TargetPath     string
 	Runner         CommandRunner
 	StartProcess   func(path string, args ...string) (int, error)
 	WaitProcess    func(ctx context.Context, pid int, timeout time.Duration) bool
@@ -287,41 +288,47 @@ func appBundleOf(executable string) string {
 	return ""
 }
 
-// executableIn finds the runnable binary inside an app bundle or portable dir.
+// executableIn finds the runnable app binary inside an app bundle or portable
+// dir, skipping updater helpers and shell scripts and preferring FtpGo/ftpgo.
 func executableIn(root string) (string, error) {
 	candidates := []string{
 		filepath.Join(root, "Contents", "MacOS"),
 		filepath.Join(root, "usr", "bin"),
+		root,
 	}
 	for _, dir := range candidates {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
+			if dir == root {
+				return "", newErrorf(CodeAssetMismatch, "staged update cannot be read").WithCause(err)
+			}
 			continue
 		}
+		var fallback string
 		for _, entry := range entries {
 			if entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			lower := strings.ToLower(name)
+			if lower == "ftpgo-updater" || lower == "ftpgo-updater.exe" || strings.HasSuffix(lower, ".sh") {
 				continue
 			}
 			info, infoErr := entry.Info()
 			if infoErr != nil || info.Mode()&0o111 == 0 {
 				continue
 			}
-			return filepath.Join(dir, entry.Name()), nil
+			full := filepath.Join(dir, name)
+			if lower == "ftpgo" || lower == "ftpgo.exe" {
+				return full, nil
+			}
+			if fallback == "" {
+				fallback = full
+			}
 		}
-	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return "", newErrorf(CodeAssetMismatch, "staged update cannot be read").WithCause(err)
-	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
+		if fallback != "" {
+			return fallback, nil
 		}
-		info, infoErr := entry.Info()
-		if infoErr != nil || info.Mode()&0o111 == 0 {
-			continue
-		}
-		return filepath.Join(root, entry.Name()), nil
 	}
 	return "", newErrorf(CodeAssetMismatch, "staged update has no executable")
 }

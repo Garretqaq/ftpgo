@@ -335,9 +335,11 @@ func TestIsSystemPath(t *testing.T) {
 	}
 }
 
-// scriptedRunner answers each command with a canned output.
+// scriptedRunner answers each command with a canned output, optionally
+// overriding `codesign -dvv` per target path.
 type scriptedRunner struct {
 	outputs map[string]string
+	byPath  map[string]string
 	errs    map[string]error
 	seen    []string
 }
@@ -348,10 +350,15 @@ func (s *scriptedRunner) Run(ctx context.Context, name string, args ...string) (
 	if err, ok := s.errs[key]; ok {
 		return "", err
 	}
+	if len(args) > 0 && s.byPath != nil {
+		if out, ok := s.byPath[args[len(args)-1]]; ok {
+			return out, nil
+		}
+	}
 	return s.outputs[key], nil
 }
 
-func TestDarwinSignatureRequiresDeveloperID(t *testing.T) {
+func TestDarwinSignatureVerificationPolicy(t *testing.T) {
 	root := t.TempDir()
 	appPath := filepath.Join(root, "FtpGo.app")
 	makeApp(t, appPath, "old")
@@ -366,20 +373,53 @@ func TestDarwinSignatureRequiresDeveloperID(t *testing.T) {
 	writeFile(t, filepath.Join(txDir, assetFinalName), raw)
 
 	cases := []struct {
-		name    string
-		details string
-		wantErr bool
+		name       string
+		currentDvv string
+		stagedDvv  string
+		wantErr    bool
 	}{
-		{"developer-id", "Authority=Developer ID Application: Example (TEAMID)\n", false},
-		{"ad-hoc", "Signature=adhoc\nAuthority=(unavailable)\n", true},
-		{"self-signed", "Authority=Example Self Signed\n", true},
+		{
+			name:       "developer-id",
+			currentDvv: "Identifier=run.mygo.ftpgo\nSignature=adhoc\nAuthority=(unavailable)\n",
+			stagedDvv:  "Identifier=run.mygo.ftpgo\nAuthority=Developer ID Application: Example (TEAMID)\n",
+			wantErr:    false,
+		},
+		{
+			name:       "ad-hoc-from-ad-hoc",
+			currentDvv: "Identifier=run.mygo.ftpgo\nSignature=adhoc\nAuthority=(unavailable)\n",
+			stagedDvv:  "Identifier=run.mygo.ftpgo\nSignature=adhoc\nAuthority=(unavailable)\n",
+			wantErr:    false,
+		},
+		{
+			name:       "ad-hoc-downgrade-blocked",
+			currentDvv: "Identifier=run.mygo.ftpgo\nAuthority=Developer ID Application: Example (TEAMID)\n",
+			stagedDvv:  "Identifier=run.mygo.ftpgo\nSignature=adhoc\nAuthority=(unavailable)\n",
+			wantErr:    true,
+		},
+		{
+			name:       "self-signed",
+			currentDvv: "Identifier=run.mygo.ftpgo\nSignature=adhoc\n",
+			stagedDvv:  "Identifier=run.mygo.ftpgo\nAuthority=Example Self Signed\n",
+			wantErr:    true,
+		},
+		{
+			name:       "wrong-bundle-id",
+			currentDvv: "Identifier=run.mygo.ftpgo\nSignature=adhoc\n",
+			stagedDvv:  "Identifier=com.example.other\nSignature=adhoc\n",
+			wantErr:    true,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			runner := &scriptedRunner{outputs: map[string]string{
-				"codesign --verify --strict --deep": "",
-				"codesign -dvv":                     tc.details,
-			}}
+			runner := &scriptedRunner{
+				outputs: map[string]string{
+					"codesign --verify --strict --deep": "",
+					"codesign -dvv":                     tc.stagedDvv,
+				},
+				byPath: map[string]string{
+					appPath: tc.currentDvv,
+				},
+			}
 			ops := NewPlatformOps("darwin", OpsOptions{
 				ExecutablePath: filepath.Join(appPath, "Contents", "MacOS", "ftpgo"),
 				Runner:         runner,
@@ -390,7 +430,7 @@ func TestDarwinSignatureRequiresDeveloperID(t *testing.T) {
 				t.Fatalf("expected a signature rejection, got %v", err)
 			}
 			if !tc.wantErr && err != nil {
-				t.Fatalf("expected the Developer ID bundle to be accepted: %v", err)
+				t.Fatalf("expected the bundle to be accepted: %v", err)
 			}
 		})
 	}
@@ -424,5 +464,137 @@ func TestRestoreInstallationIsIdempotent(t *testing.T) {
 	// Restoring again must not fail: the backup is already consumed.
 	if err := restoreInstallation(target, backup); err != nil {
 		t.Fatalf("second restore: %v", err)
+	}
+}
+
+func TestDarwinProbeSkipsCodesignOnZipArchive(t *testing.T) {
+	root := t.TempDir()
+	appPath := filepath.Join(root, "FtpGo.app")
+	makeApp(t, appPath, "old")
+	archive := filepath.Join(root, "asset")
+	writeFile(t, archive, []byte("zip-bytes"))
+
+	runner := &fakeRunner{err: os.ErrPermission, output: "not a bundle"}
+	ops := NewPlatformOps("darwin", OpsOptions{
+		ExecutablePath: filepath.Join(appPath, "Contents", "MacOS", "ftpgo"),
+		Runner:         runner,
+	})
+	capability, err := ops.Probe(context.Background(), testAsset(), archive)
+	if err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	if !capability.Supported {
+		t.Fatalf("expected archive probe to succeed without codesign, got %+v", capability)
+	}
+	if len(runner.calls) != 0 {
+		t.Fatalf("expected no codesign call on zip archive, got %v", runner.calls)
+	}
+}
+
+func TestTargetPathOverridesStagedUpdaterExecutable(t *testing.T) {
+	t.Run("darwin", func(t *testing.T) {
+		root := t.TempDir()
+		appPath := filepath.Join(root, "FtpGo.app")
+		makeApp(t, appPath, "old")
+		ops := NewPlatformOps("darwin", OpsOptions{
+			ExecutablePath: filepath.Join(root, "updates", "tx", "abc", "updater-ftpgo-updater"),
+			TargetPath:     appPath,
+			Runner:         &fakeRunner{},
+		})
+		capability, err := ops.Probe(context.Background(), testAsset(), "")
+		if err != nil {
+			t.Fatalf("probe: %v", err)
+		}
+		if !capability.Supported || capability.TargetPath != appPath {
+			t.Fatalf("unexpected capability %+v", capability)
+		}
+	})
+
+	t.Run("linux", func(t *testing.T) {
+		home := t.TempDir()
+		installDir := filepath.Join(home, "apps", "ftpgo")
+		if err := os.MkdirAll(installDir, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		writeFile(t, filepath.Join(installDir, "ftpgo"), []byte("#!/bin/sh\n"))
+		ops := NewPlatformOps("linux", OpsOptions{
+			ExecutablePath: filepath.Join(home, "updates", "tx", "abc", "updater-ftpgo-updater"),
+			TargetPath:     installDir,
+			HomeDir:        home,
+		})
+		asset := testAsset()
+		asset.OS = "linux"
+		asset.Format = FormatTarGz
+		asset.InstallMode = InstallPortable
+		capability, err := ops.Probe(context.Background(), asset, "")
+		if err != nil {
+			t.Fatalf("probe: %v", err)
+		}
+		resolved, _ := filepath.EvalSymlinks(installDir)
+		if !capability.Supported || capability.TargetPath != resolved {
+			t.Fatalf("unexpected capability %+v", capability)
+		}
+	})
+}
+
+func TestLinuxPortableFlatArchiveAndExecutableSelection(t *testing.T) {
+	home := t.TempDir()
+	installDir := filepath.Join(home, "apps", "ftpgo")
+	if err := os.MkdirAll(installDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	writeFile(t, filepath.Join(installDir, "ftpgo"), []byte("old"))
+	if err := os.Chmod(filepath.Join(installDir, "ftpgo"), 0o755); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	ops := NewPlatformOps("linux", OpsOptions{ExecutablePath: filepath.Join(installDir, "ftpgo"), HomeDir: home})
+
+	txDir := t.TempDir()
+	archivePath := filepath.Join(txDir, assetFinalName)
+	flat := filepath.Join(t.TempDir(), "flat")
+	if err := os.MkdirAll(flat, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	// Put helper and install script before ftpgo lexicographically to verify selection.
+	writeFile(t, filepath.Join(flat, "ftpgo-updater"), []byte("helper"))
+	_ = os.Chmod(filepath.Join(flat, "ftpgo-updater"), 0o755)
+	writeFile(t, filepath.Join(flat, "install.sh"), []byte("#!/bin/sh\n"))
+	_ = os.Chmod(filepath.Join(flat, "install.sh"), 0o755)
+	writeFile(t, filepath.Join(flat, ".mygo-files"), []byte("ftpgo\nftpgo-updater\n"))
+	writeFile(t, filepath.Join(flat, "ftpgo"), []byte("new"))
+	_ = os.Chmod(filepath.Join(flat, "ftpgo"), 0o755)
+	if err := tarGzDir(archivePath, "", flat); err != nil {
+		t.Fatalf("tar: %v", err)
+	}
+
+	asset := testAsset()
+	asset.OS = "linux"
+	asset.Format = FormatTarGz
+	asset.InstallMode = InstallPortable
+	tx := &Transaction{ID: "tx", Asset: asset}
+	staged, err := ops.Stage(context.Background(), tx, txDir)
+	if err != nil {
+		t.Fatalf("stage flat archive: %v", err)
+	}
+	exe, err := executableIn(staged.Path)
+	if err != nil {
+		t.Fatalf("executableIn: %v", err)
+	}
+	if filepath.Base(exe) != "ftpgo" {
+		t.Fatalf("executableIn picked %q, want ftpgo", filepath.Base(exe))
+	}
+	if err := ops.Swap(context.Background(), tx, txDir, staged); err != nil {
+		t.Fatalf("swap: %v", err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(installDir, "ftpgo"))
+	if string(raw) != "new" {
+		t.Fatalf("install dir has %q, want new", raw)
+	}
+	if err := ops.Restore(context.Background(), tx, txDir); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	raw, _ = os.ReadFile(filepath.Join(installDir, "ftpgo"))
+	if string(raw) != "old" {
+		t.Fatalf("restore left %q, want old", raw)
 	}
 }

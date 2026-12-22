@@ -38,6 +38,7 @@ export interface DeleteTarget {
 }
 
 export type NavSection = "sites" | "workspace" | "transfers" | "logs" | "settings";
+export type SettingsCat = "general" | "appearance" | "transfer" | "updates" | "about";
 
 interface AppState {
   settings: AppSettings;
@@ -56,6 +57,7 @@ interface AppState {
   siteModalOpen: boolean;
   editingSite: SiteConfig | null;
   settingsOpen: boolean;
+  settingsCategory: SettingsCat;
   previewTarget: PreviewTarget | null;
   chmodTarget: ChmodTarget | null;
   deleteTarget: DeleteTarget | null;
@@ -81,6 +83,7 @@ interface AppState {
   openSiteModal: (site?: SiteConfig | null) => void;
   closeSiteModal: () => void;
   setSettingsOpen: (v: boolean) => void;
+  setSettingsCategory: (cat: SettingsCat) => void;
   setPreviewTarget: (t: PreviewTarget | null) => void;
   setChmodTarget: (t: ChmodTarget | null) => void;
   setDeleteTarget: (t: DeleteTarget | null) => void;
@@ -143,6 +146,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   siteModalOpen: false,
   editingSite: null,
   settingsOpen: false,
+  settingsCategory: "appearance",
   previewTarget: null,
   chmodTarget: null,
   deleteTarget: null,
@@ -211,6 +215,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   openSiteModal: (site = null) => set({ siteModalOpen: true, editingSite: site }),
   closeSiteModal: () => set({ siteModalOpen: false, editingSite: null }),
   setSettingsOpen: (v) => set({ settingsOpen: v, activeNav: v ? "settings" : "sites" }),
+  setSettingsCategory: (settingsCategory) => set({ settingsCategory }),
   setPreviewTarget: (t) => set({ previewTarget: t }),
   setChmodTarget: (t) => set({ chmodTarget: t }),
   setDeleteTarget: (t) => set({ deleteTarget: t }),

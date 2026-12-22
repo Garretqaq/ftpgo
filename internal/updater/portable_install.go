@@ -2,6 +2,7 @@ package updater
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -11,6 +12,16 @@ import (
 type linuxOps struct{ opts OpsOptions }
 
 func (l *linuxOps) currentDir() (string, error) {
+	if l.opts.TargetPath != "" {
+		clean := filepath.Clean(l.opts.TargetPath)
+		if !filepath.IsAbs(clean) || !dirExists(clean) {
+			return "", newErrorf(CodeTransactionInvalid, "target path is not a valid installation directory")
+		}
+		if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+			return resolved, nil
+		}
+		return clean, nil
+	}
 	exe := l.opts.ExecutablePath
 	if exe == "" {
 		return "", newErrorf(CodeInstallNotSupported, "the running executable is unknown")
@@ -56,7 +67,7 @@ func (l *linuxOps) Stage(ctx context.Context, tx *Transaction, dir string) (Stag
 	if err := ExtractTarGz(filepath.Join(dir, assetFinalName), staging); err != nil {
 		return StagedInstall{}, err
 	}
-	root, err := findSingleRoot(staging)
+	root, err := resolvePortableRoot(staging)
 	if err != nil {
 		return StagedInstall{}, err
 	}
@@ -114,4 +125,27 @@ func (l *linuxOps) launch(tx *Transaction) (int, error) {
 		}
 	}
 	return launchInstalled(l.opts, target)
+}
+
+// resolvePortableRoot supports both wrapped portable tarballs (single top-level
+// directory) and flat mygo archives where the binary sits directly at root.
+func resolvePortableRoot(staging string) (string, error) {
+	entries, err := os.ReadDir(staging)
+	if err != nil {
+		return "", newErrorf(CodeAssetMismatch, "staging directory cannot be read").WithCause(err)
+	}
+	var meaningful []os.DirEntry
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "__MACOSX") || entry.Name() == ".DS_Store" {
+			continue
+		}
+		meaningful = append(meaningful, entry)
+	}
+	if len(meaningful) == 0 {
+		return "", newErrorf(CodeAssetMismatch, "update package is empty")
+	}
+	if len(meaningful) == 1 && meaningful[0].IsDir() {
+		return filepath.Join(staging, meaningful[0].Name()), nil
+	}
+	return staging, nil
 }

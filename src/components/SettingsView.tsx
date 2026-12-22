@@ -2,19 +2,25 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Info, Minus, Palette, Plus, RefreshCw, RotateCcw, Search, Settings2, SlidersHorizontal } from "lucide-react";
 import { AppService, AppSettings, ConflictAction, LocalFSService } from "../mygo";
 import { formatErrorMessage, useI18n } from "../i18n";
-import { useAppStore } from "../stores/useAppStore";
+import { SettingsCat, useAppStore } from "../stores/useAppStore";
 import { useTabsStore } from "../stores/useTabsStore";
 import { Select } from "./Select";
 import { Switch } from "./Switch";
 import { SegmentedControl } from "./SegmentedControl";
 import { UpdatePanel } from "./UpdatePanel";
 
-type SettingsCat = "general" | "appearance" | "transfer" | "updates" | "about";
-
 export const SettingsView: React.FC = () => {
   const dict = useI18n();
-  const { settings, appInfo, viewMode, setViewMode, updateSettings, addToast } = useAppStore();
-  const [cat, setCat] = useState<SettingsCat>("appearance");
+  const {
+    settings,
+    appInfo,
+    viewMode,
+    settingsCategory: cat,
+    setSettingsCategory: setCat,
+    setViewMode,
+    updateSettings,
+    addToast,
+  } = useAppStore();
   const [search, setSearch] = useState("");
   const [downloadDirDraft, setDownloadDirDraft] = useState(settings.defaultDownloadDir);
   const [systemDownloadsDir, setSystemDownloadsDir] = useState("~/Downloads");

@@ -44,7 +44,14 @@ case "$platform" in
   darwin)
     app="$(find "$dir" -maxdepth 1 -name '*.app' -type d | head -n 1)"
     [ -n "$app" ] || fail "no .app bundle in ${dir}"
-    check_binary "${app}/Contents/MacOS/${updater_name}" "macOS updater"
+    check_binary "${app}/Contents/Resources/${updater_name}" "macOS updater"
+    if command -v codesign >/dev/null 2>&1; then
+      codesign --verify --strict --deep "$app" || fail "${app} failed codesign verification"
+      echo "ok: codesign valid (${app})"
+    fi
+    dmg="$(find "$dir" -maxdepth 1 -name '*.dmg' | head -n 1)"
+    [ -n "$dmg" ] || fail "no .dmg image in ${dir}"
+    echo "ok: disk image (${dmg})"
     ;;
   linux)
     check_binary "${dir}/${updater_name}" "Linux updater"

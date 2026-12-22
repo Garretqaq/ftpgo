@@ -70,12 +70,13 @@ func validateIdentifiers(s string, allowLeadingZeroNumber bool) error {
 		}
 		numeric := true
 		for _, r := range part {
-			if r < '0' || r > '9' {
-				numeric = false
-				break
-			}
-			if r > '~' || r < '!' {
+			isDigit := r >= '0' && r <= '9'
+			isLetter := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+			if !isDigit && !isLetter && r != '-' {
 				return newErrorf(CodeManifestInvalid, "invalid character")
+			}
+			if !isDigit {
+				numeric = false
 			}
 		}
 		if !allowLeadingZeroNumber && numeric && len(part) > 1 && part[0] == '0' {

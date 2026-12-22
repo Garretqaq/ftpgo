@@ -4,6 +4,8 @@ import { defineConfig } from "mygo-cli";
 // the same value into the Go sources and exports FTPGO_VERSION for this config,
 // so the bundle metadata and the About panel never drift apart.
 const version = process.env.FTPGO_VERSION ?? "0.0.0-dev";
+const notarizeProfile = process.env.MYGO_NOTARIZE_PROFILE;
+const notarizeKeychain = process.env.MYGO_NOTARIZE_KEYCHAIN;
 
 export default defineConfig({
   name: "FtpGo",
@@ -17,4 +19,14 @@ export default defineConfig({
   frontendDist: "dist",
   bindings: "src/mygo.ts",
   out: "build",
+  ...(notarizeProfile
+    ? {
+        macos: {
+          notarize: {
+            keychainProfile: notarizeProfile,
+            ...(notarizeKeychain ? { keychain: notarizeKeychain } : {}),
+          },
+        },
+      }
+    : {}),
 });

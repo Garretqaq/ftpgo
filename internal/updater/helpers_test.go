@@ -152,7 +152,13 @@ func tarGzDir(tarPath, rootName, srcDir string) error {
 			return err
 		}
 		name := rootName
-		if rel != "." {
+		if rel == "." {
+			if rootName == "" {
+				return nil
+			}
+		} else if rootName == "" {
+			name = filepath.ToSlash(rel)
+		} else {
 			name = rootName + "/" + filepath.ToSlash(rel)
 		}
 		if info.IsDir() {

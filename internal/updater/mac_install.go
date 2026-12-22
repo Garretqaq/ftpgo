@@ -6,11 +6,20 @@ import (
 	"strings"
 )
 
+const expectedDarwinBundleID = "run.mygo.ftpgo"
+
 // darwinOps replaces a whole .app bundle from a signed zip. It never modifies a
 // bundle on a read-only volume or inside a mounted DMG (design Q7, Q14).
 type darwinOps struct{ opts OpsOptions }
 
 func (d *darwinOps) currentApp() (string, error) {
+	if d.opts.TargetPath != "" {
+		clean := filepath.Clean(d.opts.TargetPath)
+		if !filepath.IsAbs(clean) || !looksLikeAppBundle(clean) {
+			return "", newErrorf(CodeTransactionInvalid, "target path is not a valid .app bundle")
+		}
+		return clean, nil
+	}
 	app := appBundleOf(d.opts.ExecutablePath)
 	if app == "" {
 		return "", newErrorf(CodeInstallNotSupported, "this build does not run from an .app bundle")
@@ -36,7 +45,7 @@ func (d *darwinOps) Probe(ctx context.Context, asset Asset, artifactPath string)
 	if !DirWritable(parent) {
 		return unsupportedCapability(CodePermissionDenied, "the installation directory is not writable by this user"), nil
 	}
-	if artifactPath != "" {
+	if artifactPath != "" && looksLikeAppBundle(artifactPath) {
 		if err := d.verifyArtifactSignature(ctx, artifactPath); err != nil {
 			return unsupportedCapability(CodeManifestSignatureInvalid, messageOf(err)), nil
 		}
@@ -44,10 +53,13 @@ func (d *darwinOps) Probe(ctx context.Context, asset Asset, artifactPath string)
 	return Capability{Supported: true, Mode: InstallAppBundle, TargetPath: app}, nil
 }
 
-// verifyArtifactSignature validates the Apple code signature of the staged app.
-// Integrity alone is not enough: an ad-hoc or self-signed bundle verifies but
-// carries no trusted publisher, so a Developer ID authority is required (design
-// Q88).
+// verifyArtifactSignature validates the staged macOS app bundle with codesign.
+// Builds signed with a Developer ID Application authority are always accepted
+// (matching bundle identifier). Ad-hoc signed builds are also accepted when
+// the update itself was already authenticated by the Ed25519 release manifest
+// and SHA-256 check, unless the currently installed app carries a Developer ID
+// signature (preventing downgrades to ad-hoc). Unknown/self-signed authorities
+// are rejected.
 func (d *darwinOps) verifyArtifactSignature(ctx context.Context, appPath string) error {
 	if _, err := d.opts.Runner.Run(ctx, "codesign", "--verify", "--strict", "--deep", appPath); err != nil {
 		return newErrorf(CodeManifestSignatureInvalid, "the update is not validly code signed").WithCause(err)
@@ -60,13 +72,42 @@ func (d *darwinOps) verifyArtifactSignature(ctx context.Context, appPath string)
 	if strings.TrimSpace(details) == "" {
 		return nil
 	}
+	if id := parseCodesignField(details, "Identifier"); id != "" && id != expectedDarwinBundleID {
+		return newErrorf(CodeManifestSignatureInvalid, "the update bundle identifier does not match FtpGo")
+	}
+	if strings.Contains(details, "Authority=Developer ID Application") {
+		return nil
+	}
 	if strings.Contains(details, "Signature=adhoc") {
-		return newErrorf(CodeManifestSignatureInvalid, "the update is only ad-hoc signed")
+		if d.currentAppHasDeveloperID(ctx) {
+			return newErrorf(CodeManifestSignatureInvalid, "cannot replace a Developer ID signed app with an ad-hoc build")
+		}
+		return nil
 	}
-	if !strings.Contains(details, "Authority=Developer ID Application") {
-		return newErrorf(CodeManifestSignatureInvalid, "the update is not signed with a Developer ID")
+	return newErrorf(CodeManifestSignatureInvalid, "the update is not validly signed by a trusted authority")
+}
+
+func (d *darwinOps) currentAppHasDeveloperID(ctx context.Context) bool {
+	current, err := d.currentApp()
+	if err != nil {
+		return false
 	}
-	return nil
+	details, err := d.opts.Runner.Run(ctx, "codesign", "-dvv", current)
+	if err != nil {
+		return false
+	}
+	return strings.Contains(details, "Authority=Developer ID Application")
+}
+
+func parseCodesignField(details, key string) string {
+	prefix := key + "="
+	for _, line := range strings.Split(details, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(line, prefix))
+		}
+	}
+	return ""
 }
 
 func (d *darwinOps) Stage(ctx context.Context, tx *Transaction, dir string) (StagedInstall, error) {

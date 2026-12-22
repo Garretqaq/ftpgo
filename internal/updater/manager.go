@@ -43,6 +43,7 @@ type InstallPlan struct {
 	ReasonCode    string `json:"reasonCode,omitempty"`
 	Reason        string `json:"reason,omitempty"`
 	TargetVersion string `json:"targetVersion"`
+	targetPath    string
 }
 
 // Manager owns update state: checks, downloads, install hand-off and the
@@ -155,6 +156,10 @@ func (m *Manager) Check(ctx context.Context) (Status, error) {
 		m.mu.Unlock()
 		return m.Snapshot(), newErrorf(CodeBusy, "an update download is in progress")
 	}
+	if m.installRunning {
+		m.mu.Unlock()
+		return m.Snapshot(), newErrorf(CodeBusy, "an update is already being installed")
+	}
 	m.checkRunning = true
 	m.mu.Unlock()
 	defer func() {
@@ -251,21 +256,30 @@ func (m *Manager) StartDownload(ctx context.Context) error {
 		m.mu.Unlock()
 		return newErrorf(CodeBusy, "an update download is already running")
 	}
+	if m.checkRunning {
+		m.mu.Unlock()
+		return newErrorf(CodeBusy, "an update check is already running")
+	}
+	if m.installRunning {
+		m.mu.Unlock()
+		return newErrorf(CodeBusy, "an update is already being installed")
+	}
 	last := m.last
 	ignored := m.ignoredVersion
-	m.mu.Unlock()
 	if last == nil || last.UpToDate {
+		m.mu.Unlock()
 		return newErrorf(CodeAssetNotFound, "there is no checked update to download")
 	}
 	if ignored != "" && ignored == last.Manifest.Version {
+		m.mu.Unlock()
 		return newErrorf(CodeDisabled, "this version is ignored")
 	}
 	if m.opts.Mode == version.ModeDev {
+		m.mu.Unlock()
 		return newErrorf(CodeDisabled, "development builds do not download official updates")
 	}
 
 	dlCtx, cancel := context.WithCancel(context.Background())
-	m.mu.Lock()
 	m.downloadCancel = cancel
 	m.status.Download = DownloadProgress{State: DownloadRunning, TotalBytes: last.Asset.Size, Resumable: true}
 	m.status.Phase = PhaseDownloading
@@ -347,15 +361,22 @@ func (m *Manager) CancelDownload() Status {
 // ClearDownload removes every downloaded byte for the current update.
 func (m *Manager) ClearDownload() error {
 	m.CancelDownload()
+	m.wg.Wait()
 	if err := ClearDownload(m.downloadDir); err != nil {
 		return newErrorf(CodePermissionDenied, "cannot remove the downloaded update").WithCause(err)
 	}
 	m.setStatus(func(st *Status) {
-		st.Download = DownloadProgress{State: DownloadIdle}
+		var totalBytes int64
+		installSupported := false
+		if m.last != nil && !m.last.UpToDate {
+			totalBytes = m.last.Asset.Size
+			installSupported = SupportsAutoInstall(m.last.Asset.InstallMode) && m.opts.Mode != version.ModeDev
+		}
+		st.Download = DownloadProgress{State: DownloadIdle, TotalBytes: totalBytes}
 		if st.Phase == PhaseReadyToInstall || st.Phase == PhaseDownloading {
 			st.Phase = PhaseUpdateAvailable
 		}
-		st.InstallSupported = false
+		st.InstallSupported = installSupported
 	})
 	return nil
 }
@@ -395,6 +416,7 @@ func (m *Manager) ProbeInstall(ctx context.Context) (InstallPlan, error) {
 	plan.Mode = cap.Mode
 	plan.ReasonCode = cap.ReasonCode
 	plan.Reason = cap.Reason
+	plan.targetPath = cap.TargetPath
 	return plan, nil
 }
 
@@ -402,6 +424,14 @@ func (m *Manager) ProbeInstall(ctx context.Context) (InstallPlan, error) {
 // process. The app is expected to quit right after this returns successfully.
 func (m *Manager) StartInstall(ctx context.Context) (string, error) {
 	m.mu.Lock()
+	if m.checkRunning {
+		m.mu.Unlock()
+		return "", newErrorf(CodeBusy, "an update check is already running")
+	}
+	if m.downloadCancel != nil {
+		m.mu.Unlock()
+		return "", newErrorf(CodeBusy, "an update download is in progress")
+	}
 	last := m.last
 	if m.installRunning {
 		m.mu.Unlock()
@@ -453,6 +483,8 @@ func (m *Manager) StartInstall(ctx context.Context) (string, error) {
 		CurrentVersion: m.opts.CurrentVersion,
 		TargetVersion:  last.Manifest.Version,
 		Asset:          last.Asset,
+		TargetPath:     plan.targetPath,
+		CallerPID:      os.Getpid(),
 	}
 	if err := StoreManifestArtifacts(dir, last.ManifestRaw, last.ManifestSig); err != nil {
 		return "", err
@@ -468,7 +500,15 @@ func (m *Manager) StartInstall(ctx context.Context) (string, error) {
 		st.Phase = PhaseInstalling
 	})
 	if m.opts.StartUpdater == nil {
-		return id, newErrorf(CodeInternal, "no updater process is available in this build")
+		err := newErrorf(CodeInternal, "no updater process is available in this build")
+		_, _ = m.txStore.Update(id, func(t *Transaction) error {
+			t.State = TxFailed
+			t.ErrorCode = CodeOf(err)
+			t.ErrorMessage = messageOf(err)
+			return nil
+		})
+		_, _ = m.storeError(err)
+		return id, err
 	}
 	if err := m.opts.StartUpdater(ctx, id); err != nil {
 		_, _ = m.txStore.Update(id, func(t *Transaction) error {
@@ -477,6 +517,7 @@ func (m *Manager) StartInstall(ctx context.Context) (string, error) {
 			t.ErrorMessage = messageOf(err)
 			return nil
 		})
+		_, _ = m.storeError(err)
 		return id, err
 	}
 	return id, nil
@@ -554,6 +595,22 @@ func (m *Manager) Reconcile(runningVersion string) error {
 			})
 		}
 	case TxRolledBack, TxFailed, TxManual:
+		if versionAtLeast(runningVersion, tx.TargetVersion) {
+			// A newer or matching version is already running (for example after a
+			// manual upgrade), so stale failure state must not resurface.
+			m.setStatus(func(st *Status) {
+				if st.Phase == PhaseInstalling || st.Phase == PhaseFailed || st.Phase == PhaseManualAttention {
+					if st.TargetVersion == "" || sameVersion(st.TargetVersion, tx.TargetVersion) {
+						st.Phase = PhaseIdle
+						st.TargetVersion = ""
+						st.ErrorCode = ""
+						st.ErrorMessage = ""
+						st.Download = DownloadProgress{State: DownloadIdle}
+					}
+				}
+			})
+			return nil
+		}
 		m.setStatus(func(st *Status) {
 			st.Phase = PhaseFailed
 			st.ErrorCode = tx.ErrorCode
@@ -680,4 +737,16 @@ func sameVersion(a, b string) bool {
 		return false
 	}
 	return av.Compare(bv) == 0
+}
+
+func versionAtLeast(running, target string) bool {
+	if running == "" || target == "" {
+		return false
+	}
+	rv, rErr := ParseSemVer(running)
+	tv, tErr := ParseSemVer(target)
+	if rErr != nil || tErr != nil {
+		return running == target
+	}
+	return rv.Compare(tv) >= 0
 }

@@ -255,7 +255,7 @@ ftpgo-updater install --transaction <id>
 
 - 只接受解压后含唯一 `.app` 的 `.zip`；
 - 拒绝 `/Volumes/` 路径（DMG、只读卷）与父目录不可写的安装位置；
-- 安装前执行 `codesign --verify --strict --deep`，并要求带有 Developer ID Authority（拒绝 ad-hoc 签名）；
+- 安装前执行 `codesign --verify --strict --deep` 并校验 `Identifier=run.mygo.ftpgo`；接受 Developer ID Authority，在已通过发布清单 Ed25519 签名与 SHA-256 校验的前提下也接受 ad-hoc 签名（但不允许把已签名的 Developer ID 安装降级为 ad-hoc），拒绝其他自签/未知签名；
 - 替换整个 `.app`：旧包移动到事务备份，新包移动到目标路径，失败立即恢复；
 - 成功后重启新版本并等待握手。
 
@@ -278,9 +278,9 @@ ftpgo-updater install --transaction <id>
 | :--- | :--- |
 | Linux | 预置 `resources/linux-<arch>/ftpgo-updater`：mygo 复制到可执行文件目录并写入 `.mygo-files`，因此 portable `.tar.gz`、`.deb`、`.rpm` 都携带 |
 | Windows | 预置 `resources/windows-<arch>/ftpgo-updater.exe`：进入 portable zip 与 NSIS 安装包 |
-| macOS | 构建后注入 `FtpGo.app/Contents/MacOS/ftpgo-updater`，随后整体签名/公证（`Contents/Resources` 不是可执行文件查找路径） |
+| macOS | 预置 `resources/darwin-<arch>/ftpgo-updater`：mygo 复制到 `FtpGo.app/Contents/Resources/ftpgo-updater`，并在打包 DMG 前完成嵌套可执行文件与 `.app` 的整体签名/公证（同时保留 `Contents/MacOS` 作为查找回退） |
 
-`scripts/verify_artifacts.sh` 在发布前校验：产物目录含正确架构的 updater、版本与 tag 一致、Linux portable 归档内含 updater。
+`scripts/verify_artifacts.sh` 在发布前校验：产物目录含正确架构的 updater、版本与 tag 一致、Linux portable 归档内含 updater、macOS `.app` 通过 `codesign --verify --strict --deep` 且已生成 `.dmg`。
 
 **归档安全检查**（`archive.go`）：拒绝绝对路径、`..`、符号链接/硬链接/设备文件、NUL 字节、过深路径、过多条目、解压总量超限（4 GiB）；压缩包必须只有一个顶层条目；不执行包内任何脚本。
 
@@ -339,10 +339,10 @@ OpenReleasePage()
 
 1. `prepare`：解析 tag，`go vet`、`go test`、`tsc --noEmit`、规范化向量互验；
 2. 各平台构建：`scripts/apply_version.sh` → 前端构建 → `mygo build` → `go build ./cmd/ftpgo-updater` → `scripts/verify_artifacts.sh`（每个产物必须含正确架构的 updater）；
-3. 平台原生签名/公证（macOS：Developer ID + notarytool；Windows：Authenticode 由证书提供，未配置则自动安装保持关闭）；
+3. 平台原生签名/公证（macOS：配置证书时使用 Developer ID + notarytool，未配置时使用 ad-hoc 签名；Windows：Authenticode 由证书提供，未配置则自动安装保持关闭）；
 4. 打包最终资产（macOS 在签名后再生成 `.dmg`/`.zip`）；
 5. 上传 Release 资产（GitHub 分配 asset id）；
-6. 读取 Release API → `scripts/update_manifest.py build` 生成 manifest（`--auto-install` 只包含具备可验证原生签名的平台）；
+6. 读取 Release API → `scripts/update_manifest.py build` 生成 manifest（`--auto-install linux,darwin`，由 Ed25519 清单签名与 SHA-256 共同保护）；
 7. `go run ./cmd/ftpgo-manifest sign` 用 Ed25519 私钥签名；
 8. `gh release upload update-manifest.json update-manifest.json.sig`。
 
