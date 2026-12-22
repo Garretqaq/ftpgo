@@ -473,6 +473,14 @@ jobs:
           fi
           echo "auto-install platforms: ${AUTO_INSTALL}"
 
+          KEY_ID="${UPDATE_SIGNING_KEY_ID:-release-1}"
+          case "$KEY_ID" in
+            ""|*[!A-Za-z0-9._-]*)
+              echo "::error::UPDATE_SIGNING_KEY_ID must be a plain key identifier, got '${KEY_ID}'"
+              exit 1
+              ;;
+          esac
+
           # A draft release is not reachable through /releases/tags/<tag> (its tag
           # ref only exists once published), so list releases and select by tag.
           gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > release-list.json
@@ -496,7 +504,7 @@ jobs:
             --release-json release.json \
             --out "release-assets/${UPDATE_MANIFEST}" \
             --auto-install "$AUTO_INSTALL" \
-            --key-id "${UPDATE_SIGNING_KEY_ID:-release-1}"
+            --key-id "$KEY_ID"
 
           printf '%s\n' "$UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/update-signing.key"
           go run ./cmd/ftpgo-manifest sign \
@@ -509,7 +517,7 @@ jobs:
             --manifest "release-assets/${UPDATE_MANIFEST}" \
             --sig "release-assets/${UPDATE_MANIFEST_SIG}" \
             --public-key "$PUBLIC_KEY" \
-            --key-id "${UPDATE_SIGNING_KEY_ID:-release-1}"
+            --key-id "$KEY_ID"
           rm -f "$RUNNER_TEMP/update-signing.key"
 
           gh release upload "$TAG" \
