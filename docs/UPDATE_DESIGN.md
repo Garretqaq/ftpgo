@@ -345,6 +345,11 @@ OpenReleasePage()
 7. `go run ./cmd/ftpgo-manifest sign` 用 Ed25519 私钥签名；
 8. `gh release upload update-manifest.json update-manifest.json.sig`。
 
+**manifest 可单独重建**：`workflow_dispatch` 的 `manifest_only=true` 会跳过三平台构建，只按已发布 Release 的
+`SHA256SUMS.txt` 重新生成、签名并覆盖 manifest。draft 演练期间资产 URL 形如 `releases/download/untagged-…`，
+转正后会变成 `releases/download/<tag>/…`，因此首次正式发布后必须用该模式重建一次 manifest，
+否则客户端与 GitHub API 的资产 URL 交叉校验会失败。
+
 密钥：
 
 | Secret | 用途 |

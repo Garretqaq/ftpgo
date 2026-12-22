@@ -24,6 +24,11 @@ on:
         required: false
         default: false
         type: boolean
+      manifest_only:
+        description: "Only rebuild and re-sign the update manifest for an existing release"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -45,6 +50,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       draft: ${{ steps.meta.outputs.draft }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
+      manifest_only: ${{ steps.meta.outputs.manifest_only }}
     steps:
       - uses: actions/checkout@v4
 
@@ -78,10 +84,16 @@ jobs:
           fi
           VERSION="${TAG#v}"
 
+          MANIFEST_ONLY="${{ inputs.manifest_only }}"
+          if [ -z "$MANIFEST_ONLY" ]; then
+            MANIFEST_ONLY="false"
+          fi
+
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "draft=${DRAFT}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "manifest_only=${MANIFEST_ONLY}" >> "$GITHUB_OUTPUT"
 
       - name: Verify the repository before building
         run: |
@@ -95,6 +107,7 @@ jobs:
           bun run typecheck
 
   build-macos:
+    if: needs.prepare.outputs.manifest_only != 'true'
     name: Build macOS (arm64 & amd64)
     needs: prepare
     runs-on: macos-latest
@@ -222,6 +235,7 @@ jobs:
           if-no-files-found: error
 
   build-windows:
+    if: needs.prepare.outputs.manifest_only != 'true'
     name: Build Windows (x64 & arm64)
     needs: prepare
     runs-on: windows-latest
@@ -302,6 +316,7 @@ jobs:
           if-no-files-found: error
 
   build-linux:
+    if: needs.prepare.outputs.manifest_only != 'true'
     name: Build Linux (x64 & arm64)
     needs: prepare
     runs-on: ubuntu-latest
@@ -382,6 +397,12 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [prepare, build-macos, build-windows, build-linux]
+    # A manifest-only run skips the builds, so skipped needs must not cancel it.
+    if: |
+      always() && needs.prepare.result == 'success' &&
+      (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') &&
+      (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
+      (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -391,6 +412,7 @@ jobs:
       UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
       UPDATE_SIGNING_KEY_ID: ${{ secrets.UPDATE_SIGNING_KEY_ID }}
       MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+      MANIFEST_ONLY: ${{ needs.prepare.outputs.manifest_only }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -402,6 +424,7 @@ jobs:
           cache: true
 
       - name: Download all build artifacts
+        if: env.MANIFEST_ONLY != 'true'
         uses: actions/download-artifact@v4
         with:
           path: release-assets
@@ -409,12 +432,14 @@ jobs:
           merge-multiple: true
 
       - name: Generate SHA256SUMS.txt
+        if: env.MANIFEST_ONLY != 'true'
         run: |
           cd release-assets
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Generate Chinese Release Notes
+        if: env.MANIFEST_ONLY != 'true'
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
@@ -424,6 +449,7 @@ jobs:
       # Assets are uploaded first because GitHub only assigns asset ids once they
       # exist; the manifest is built from those ids afterwards.
       - name: Create or update GitHub Release
+        if: env.MANIFEST_ONLY != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DRAFT: ${{ needs.prepare.outputs.draft }}
@@ -481,6 +507,12 @@ jobs:
               ;;
           esac
 
+          if [ "$MANIFEST_ONLY" = "true" ]; then
+            # No local artifacts: the published checksum file describes the bytes
+            # users actually download.
+            gh release download "$TAG" --pattern SHA256SUMS.txt --dir release-assets --clobber
+          fi
+
           # A draft release is not reachable through /releases/tags/<tag> (its tag
           # ref only exists once published), so list releases and select by tag.
           gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > release-list.json
@@ -504,7 +536,8 @@ jobs:
             --release-json release.json \
             --out "release-assets/${UPDATE_MANIFEST}" \
             --auto-install "$AUTO_INSTALL" \
-            --key-id "$KEY_ID"
+            --key-id "$KEY_ID" \
+            --sha256-sums release-assets/SHA256SUMS.txt
 
           printf '%s\n' "$UPDATE_SIGNING_KEY" > "$RUNNER_TEMP/update-signing.key"
           go run ./cmd/ftpgo-manifest sign \

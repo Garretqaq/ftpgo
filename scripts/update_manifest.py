@@ -142,6 +142,20 @@ def classify_asset(name: str, version: str):
     return None
 
 
+def parse_sha256_sums(path: str) -> dict:
+    """Reads a sha256sum-style file into {name: digest}."""
+    sums = {}
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            parts = line.strip().split()
+            if len(parts) != 2:
+                continue
+            digest, name = parts[0].lower(), parts[1].lstrip("*")
+            if re.fullmatch(r"[0-9a-f]{64}", digest):
+                sums[name] = digest
+    return sums
+
+
 def sha256_file(path: str) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
@@ -160,10 +174,13 @@ def build_manifest(args) -> dict:
     release = load_release(args.release_json)
     api_assets = {asset["name"]: asset for asset in release.get("assets", [])}
     auto_install = {p.strip() for p in args.auto_install.split(",") if p.strip()}
+    # A rebuild of an already published release has no local artifacts; the
+    # checksums then come from the published SHA256SUMS.txt.
+    sums = parse_sha256_sums(args.sha256_sums) if args.sha256_sums else {}
 
     candidates = []
     seen = set()
-    for name in sorted(os.listdir(args.assets_dir)):
+    for name in sorted(api_assets):
         if name in (MANIFEST_NAME, SIGNATURE_NAME):
             continue
         classified = classify_asset(name, version)
@@ -174,14 +191,23 @@ def build_manifest(args) -> dict:
             # No platform signing material is configured, so this asset can only
             # be installed by hand: fail closed (design Q16).
             mode = "manual"
+        api_asset = api_assets[name]
+        api_size = int(api_asset["size"])
         local_path = os.path.join(args.assets_dir, name)
-        size = os.path.getsize(local_path)
+        digest = sums.get(name)
+        if os.path.exists(local_path):
+            size = os.path.getsize(local_path)
+            local_digest = sha256_file(local_path)
+            if digest and digest != local_digest:
+                raise SystemExit(f"error: {name} does not match SHA256SUMS.txt")
+            digest = local_digest
+        else:
+            size = api_size
+            if not digest:
+                raise SystemExit(f"error: {name} is neither next to the script nor in SHA256SUMS.txt")
         if size <= 0 or size > MAX_ASSET_BYTES:
             raise SystemExit(f"error: {name} has an unsupported size {size}")
-        api_asset = api_assets.get(name)
-        if api_asset is None:
-            raise SystemExit(f"error: {name} was not uploaded to the release")
-        if int(api_asset["size"]) != size:
+        if api_size != size:
             raise SystemExit(f"error: {name} size differs from the uploaded asset")
         candidates.append(
             {
@@ -193,7 +219,7 @@ def build_manifest(args) -> dict:
                 "download_url": api_asset["browser_download_url"],
                 "github_asset_id": int(api_asset["id"]),
                 "size": size,
-                "sha256": sha256_file(local_path),
+                "sha256": digest,
             }
         )
 
@@ -296,6 +322,7 @@ def main(argv) -> int:
     build.add_argument("--key-id", default="release-1")
     build.add_argument("--baseline", default=None)
     build.add_argument("--auto-install", default="", help="platforms with verified native signatures")
+    build.add_argument("--sha256-sums", default=None, help="sha256sum file for published assets")
     build.set_defaults(func=cmd_build)
 
     vectors = subparsers.add_parser("verify-vectors", help="check the shared canonicalisation vectors")
