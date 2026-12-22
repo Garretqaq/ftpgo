@@ -51,7 +51,10 @@ case "$platform" in
     # The portable archive is what updates itself, so it must carry the helper.
     archive="$(find "$dir" -maxdepth 1 -name '*.tar.gz' | head -n 1)"
     if [ -n "$archive" ]; then
-      tar -tzf "$archive" | grep -Eq '(^|/)ftpgo-updater$' \
+      # Read the listing into a variable first: under `set -o pipefail`,
+      # `tar | grep -q` reports the SIGPIPE grep causes as a tar failure.
+      listing="$(tar -tzf "$archive")" || fail "portable archive $(basename "$archive") cannot be read"
+      printf '%s\n' "$listing" | grep -Eq '(^|/)ftpgo-updater$' \
         || fail "portable archive $(basename "$archive") does not contain the updater"
       echo "ok: portable archive contains the updater"
     fi
