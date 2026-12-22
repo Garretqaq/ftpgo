@@ -450,10 +450,10 @@ jobs:
           if [ -z "$MACOS_SIGNING_IDENTITY" ]; then
             cat >> release-notes.md <<'MD'
 
-> **未签名产物提示**：本轮 macOS / Windows 资产没有平台原生签名。macOS 首次打开请右键选择「打开」，
-> 或在「系统设置 → 隐私与安全性」中允许；Windows 可能出现 SmartScreen 提示，选择「更多信息 → 仍要运行」。
-> 自动更新仅对 Linux 便携版启用。
-MD
+          > **未签名产物提示**：本轮 macOS / Windows 资产没有平台原生签名。macOS 首次打开请右键选择「打开」，
+          > 或在「系统设置 → 隐私与安全性」中允许；Windows 可能出现 SmartScreen 提示，选择「更多信息 → 仍要运行」。
+          > 自动更新仅对 Linux 便携版启用。
+          MD
           fi
           cat release-notes.md
 
