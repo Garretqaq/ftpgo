@@ -4,6 +4,7 @@ import (
 	"runtime"
 
 	"ftpgo/internal/model"
+	"ftpgo/internal/version"
 
 	"github.com/egoist/mygo"
 )
@@ -77,7 +78,7 @@ func (a *AppService) SetLanguage(lang string) (model.AppSettings, error) {
 func (a *AppService) GetAppInfo() AppInfo {
 	return AppInfo{
 		Name:      "FtpGo",
-		Version:   "0.2.0",
+		Version:   version.Display(),
 		OS:        runtime.GOOS,
 		Arch:      runtime.GOARCH,
 		GoVersion: runtime.Version(),

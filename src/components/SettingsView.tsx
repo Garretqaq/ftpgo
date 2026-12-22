@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Info, Minus, Palette, Plus, RotateCcw, Search, Settings2, SlidersHorizontal } from "lucide-react";
+import { Info, Minus, Palette, Plus, RefreshCw, RotateCcw, Search, Settings2, SlidersHorizontal } from "lucide-react";
 import { AppService, AppSettings, ConflictAction, LocalFSService } from "../mygo";
 import { formatErrorMessage, useI18n } from "../i18n";
 import { useAppStore } from "../stores/useAppStore";
@@ -7,8 +7,9 @@ import { useTabsStore } from "../stores/useTabsStore";
 import { Select } from "./Select";
 import { Switch } from "./Switch";
 import { SegmentedControl } from "./SegmentedControl";
+import { UpdatePanel } from "./UpdatePanel";
 
-type SettingsCat = "general" | "appearance" | "transfer" | "about";
+type SettingsCat = "general" | "appearance" | "transfer" | "updates" | "about";
 
 export const SettingsView: React.FC = () => {
   const dict = useI18n();
@@ -67,6 +68,7 @@ export const SettingsView: React.FC = () => {
     { id: "general", label: dict.settingsModal.catGeneral, icon: <Settings2 className="w-4 h-4" /> },
     { id: "appearance", label: dict.settingsModal.catAppearance, icon: <Palette className="w-4 h-4" /> },
     { id: "transfer", label: dict.settingsModal.catTransfer, icon: <SlidersHorizontal className="w-4 h-4" /> },
+    { id: "updates", label: dict.updates.title, icon: <RefreshCw className="w-4 h-4" /> },
     { id: "about", label: dict.settingsModal.catAbout, icon: <Info className="w-4 h-4" /> },
   ];
 
@@ -89,7 +91,15 @@ export const SettingsView: React.FC = () => {
     ) {
       return "transfer";
     }
-    if (q.includes("关于") || q.includes("about") || q.includes("version")) {
+    if (
+      q.includes("更新") ||
+      q.includes("update") ||
+      q.includes("版本") ||
+      q.includes("version")
+    ) {
+      return "updates";
+    }
+    if (q.includes("关于") || q.includes("about")) {
       return "about";
     }
     return cat;
@@ -420,6 +430,8 @@ export const SettingsView: React.FC = () => {
             </>
           )}
 
+          {activeCategory === "updates" && <UpdatePanel />}
+
           {activeCategory === "about" && (
             <div
               className="rounded-2xl border p-6 flex items-center gap-5"
@@ -428,7 +440,7 @@ export const SettingsView: React.FC = () => {
               <img src="/icon.png" alt="FtpGo" className="w-16 h-16 rounded-2xl object-cover shadow-sm" />
               <div className="space-y-1 text-sm selectable-text">
                 <div className="text-lg font-bold">
-                  {appInfo?.name ?? "FtpGo"} v{appInfo?.version ?? "0.1.0"}
+                  {appInfo?.name ?? "FtpGo"} v{appInfo?.version ?? "dev"}
                 </div>
                 <div className="text-xs" style={{ color: "var(--text-secondary)" }}>
                   {appInfo ? `${appInfo.os} / ${appInfo.arch} · ${appInfo.goVersion}` : "MyGo Desktop"}

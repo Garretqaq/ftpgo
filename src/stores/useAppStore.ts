@@ -8,6 +8,8 @@ import {
   SiteGroup,
   SiteService,
   AppService,
+  UpdateService,
+  Status as UpdateStatus,
 } from "../mygo";
 
 export interface ToastItem {
@@ -61,6 +63,7 @@ interface AppState {
   hostKeyQueue: HostKeyPrompt[];
   passwordPromptSite: SiteConfig | null;
   toasts: ToastItem[];
+  updateStatus: UpdateStatus | null;
 
   initApp: () => Promise<void>;
   refreshSites: () => Promise<void>;
@@ -88,6 +91,16 @@ interface AppState {
   setPasswordPromptSite: (site: SiteConfig | null) => void;
   addToast: (kind: ToastItem["kind"], message: string, actionLabel?: string, onAction?: () => void) => void;
   removeToast: (id: string) => void;
+
+  setUpdateStatus: (status: UpdateStatus) => void;
+  refreshUpdateStatus: () => Promise<void>;
+  checkForUpdate: () => Promise<void>;
+  startUpdateDownload: () => Promise<void>;
+  cancelUpdateDownload: () => Promise<void>;
+  clearUpdateDownload: () => Promise<void>;
+  installUpdate: () => Promise<void>;
+  ignoreUpdate: (version: string) => Promise<void>;
+  clearIgnoredUpdate: () => Promise<void>;
 }
 
 const defaultSettings: AppSettings = {
@@ -99,6 +112,10 @@ const defaultSettings: AppSettings = {
   showHiddenFiles: false,
   keepAliveSeconds: 30,
   windowBounds: { width: 1280, height: 820 },
+  updateCheckEnabled: true,
+  updateAutoDownload: false,
+  updateCheckInterval: "24h",
+  updateIgnoredVersion: "",
 };
 
 export function applyDomTheme(theme: string) {
@@ -133,13 +150,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   hostKeyQueue: [],
   passwordPromptSite: null,
   toasts: [],
+  updateStatus: null,
 
   initApp: async () => {
     try {
-      const [settings, info, bundle] = await Promise.all([
+      const [settings, info, bundle, updateStatus] = await Promise.all([
         AppService.getSettings(),
         AppService.getAppInfo(),
         SiteService.listSites(),
+        UpdateService.getUpdateStatus(),
       ]);
       applyDomTheme(settings.theme);
       set({
@@ -147,6 +166,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         appInfo: info,
         groups: bundle.groups ?? [],
         sites: bundle.sites ?? [],
+        updateStatus,
       });
     } catch (e) {
       get().addToast("error", String(e));
@@ -212,4 +232,52 @@ export const useAppStore = create<AppState>((set, get) => ({
     }, 4500);
   },
   removeToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+
+  // Update state mirrors the Go backend. Events only refresh this snapshot; the
+  // persisted status in Go remains the source of truth.
+  setUpdateStatus: (status) => set({ updateStatus: status }),
+
+  refreshUpdateStatus: async () => {
+    const status = await UpdateService.getUpdateStatus();
+    set({ updateStatus: status });
+  },
+
+  checkForUpdate: async () => {
+    const status = await UpdateService.checkForUpdate();
+    set({ updateStatus: status });
+  },
+
+  startUpdateDownload: async () => {
+    const status = await UpdateService.startUpdateDownload();
+    set({ updateStatus: status });
+  },
+
+  cancelUpdateDownload: async () => {
+    const status = await UpdateService.cancelUpdateDownload();
+    set({ updateStatus: status });
+  },
+
+  clearUpdateDownload: async () => {
+    const status = await UpdateService.clearUpdateDownload();
+    set({ updateStatus: status });
+  },
+
+  installUpdate: async () => {
+    await UpdateService.installUpdate();
+    await get().refreshUpdateStatus();
+  },
+
+  ignoreUpdate: async (version) => {
+    const saved = await UpdateService.ignoreUpdate(version);
+    applyDomTheme(saved.theme);
+    set({ settings: saved });
+    await get().refreshUpdateStatus();
+  },
+
+  clearIgnoredUpdate: async () => {
+    const saved = await UpdateService.clearIgnoredUpdate();
+    applyDomTheme(saved.theme);
+    set({ settings: saved });
+    await get().refreshUpdateStatus();
+  },
 }));

@@ -342,6 +342,14 @@ type AppSettings struct {
 	ShowHiddenFiles       bool           `json:"showHiddenFiles"`
 	KeepAliveSeconds      int            `json:"keepAliveSeconds"`
 	WindowBounds          WindowBounds   `json:"windowBounds"`
+
+	// Update settings. Field names are stable: older versions ignore them and
+	// newer versions default missing fields instead of rewriting the file
+	// (design Q91).
+	UpdateCheckEnabled   bool   `json:"updateCheckEnabled"`
+	UpdateAutoDownload   bool   `json:"updateAutoDownload"`
+	UpdateCheckInterval  string `json:"updateCheckInterval"` // Go duration, e.g. "24h"
+	UpdateIgnoredVersion string `json:"updateIgnoredVersion"`
 }
 
 // AppError provides structured error codes for i18n mapping alongside raw details.

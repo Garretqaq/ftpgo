@@ -2,6 +2,7 @@ package service
 
 import (
 	"ftpgo/internal/model"
+	"ftpgo/internal/updater"
 
 	"github.com/egoist/mygo"
 )
@@ -26,4 +27,6 @@ var (
 	EventDirLoadProgress  = mygo.NewEvent[model.DirLoadProgressEvent]("dir:load_progress")
 	EventFileDrop         = mygo.NewEvent[FileDropPayload]("file:drop")
 	EventMenuAction       = mygo.NewEvent[MenuActionEvent]("menu:action")
+	EventUpdateStatus     = mygo.NewEvent[updater.Status]("update:status")
+	EventUpdateNotify     = mygo.NewEvent[UpdateNotifyPayload]("update:notify")
 )

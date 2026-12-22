@@ -1,0 +1,79 @@
+[
+  {
+    "name": "sorted-object-keys",
+    "input": {
+      "b": 1,
+      "a": [
+        true,
+        null,
+        "x"
+      ],
+      "c": {
+        "z": 2,
+        "y": "é"
+      }
+    },
+    "canonical": "{\"a\":[true,null,\"x\"],\"b\":1,\"c\":{\"y\":\"é\",\"z\":2}}"
+  },
+  {
+    "name": "manifest-like",
+    "input": {
+      "schema": 1,
+      "key_id": "release-1",
+      "version": "0.3.0",
+      "published_at": "2026-02-01T00:00:00Z",
+      "assets": [
+        {
+          "name": "a.zip",
+          "size": 10,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "github_asset_id": 7
+        }
+      ],
+      "release_url": "https://github.com/Garretqaq/ftpgo/releases/tag/v0.3.0"
+    },
+    "canonical": "{\"assets\":[{\"github_asset_id\":7,\"name\":\"a.zip\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"size\":10}],\"key_id\":\"release-1\",\"published_at\":\"2026-02-01T00:00:00Z\",\"release_url\":\"https://github.com/Garretqaq/ftpgo/releases/tag/v0.3.0\",\"schema\":1,\"version\":\"0.3.0\"}"
+  },
+  {
+    "name": "escapes",
+    "input": {
+      "s": "quote\" back\\ tab\t nl\n ctl\u0001",
+      "t": "中文 <&>"
+    },
+    "canonical": "{\"s\":\"quote\\\" back\\\\ tab\\t nl\\n ctl\\u0001\",\"t\":\"中文 <&>\"}"
+  },
+  {
+    "name": "nested-arrays",
+    "input": [
+      [],
+      [
+        1,
+        [
+          2,
+          [
+            3
+          ]
+        ]
+      ],
+      {}
+    ],
+    "canonical": "[[],[1,[2,[3]]],{}]"
+  },
+  {
+    "name": "utf16-key-order",
+    "input": {
+      "￿": 1,
+      "😀": 2,
+      "a": 3
+    },
+    "canonical": "{\"a\":3,\"😀\":2,\"￿\":1}"
+  },
+  {
+    "name": "empty-containers",
+    "input": {
+      "o": {},
+      "a": []
+    },
+    "canonical": "{\"a\":[],\"o\":{}}"
+  }
+]
