@@ -271,6 +271,16 @@ ftpgo-updater install --transaction <id>
 - 当前 NSIS 包无法提供可验证的回滚，因此 `windowsRollbackSupported=false`：Windows 自动安装保持关闭，UI 只提供手动下载（`UPDATE_INSTALL_NOT_SUPPORTED`）；
 - 只有在安装器具备可验证备份/恢复能力并通过 Windows E2E 后才能打开该开关。
 
+**updater 如何进入各平台产物**：
+
+| 平台 | 打包方式 |
+| :--- | :--- |
+| Linux | 预置 `resources/linux-<arch>/ftpgo-updater`：mygo 复制到可执行文件目录并写入 `.mygo-files`，因此 portable `.tar.gz`、`.deb`、`.rpm` 都携带 |
+| Windows | 预置 `resources/windows-<arch>/ftpgo-updater.exe`：进入 portable zip 与 NSIS 安装包 |
+| macOS | 构建后注入 `FtpGo.app/Contents/MacOS/ftpgo-updater`，随后整体签名/公证（`Contents/Resources` 不是可执行文件查找路径） |
+
+`scripts/verify_artifacts.sh` 在发布前校验：产物目录含正确架构的 updater、版本与 tag 一致、Linux portable 归档内含 updater。
+
 **归档安全检查**（`archive.go`）：拒绝绝对路径、`..`、符号链接/硬链接/设备文件、NUL 字节、过深路径、过多条目、解压总量超限（4 GiB）；压缩包必须只有一个顶层条目；不执行包内任何脚本。
 
 ---

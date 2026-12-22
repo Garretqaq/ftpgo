@@ -248,6 +248,20 @@ jobs:
           bun install --frozen-lockfile
           bun run build:web
 
+      # resources/windows-<arch> is copied next to the executable by mygo, so the
+      # helper lands in the portable zip and inside the NSIS installer. Windows
+      # automatic installation stays disabled until the installer can guarantee a
+      # verified rollback (design Q87).
+      - name: Stage the updater helper as a platform resource
+        shell: bash
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            mkdir -p "resources/windows-${arch}"
+            GOOS=windows GOARCH="$arch" go build -trimpath -ldflags "-s -w" \
+              -o "resources/windows-${arch}/ftpgo-updater.exe" ./cmd/ftpgo-updater
+          done
+
       - name: Build Windows executables & NSIS installers
         shell: bash
         env:
@@ -258,17 +272,7 @@ jobs:
             -version "$VERSION" \
             -platform "windows/amd64,windows/arm64" \
             -o build
-
-      # Windows automatic installation stays disabled until the installer can
-      # guarantee a verified rollback (design Q87), so the helper ships with the
-      # portable zip only; the NSIS installer remains a manual upgrade path.
-      - name: Build the updater helper
-        shell: bash
-        run: |
-          set -euo pipefail
           for arch in amd64 arm64; do
-            GOOS=windows GOARCH="$arch" go build -trimpath -ldflags "-s -w" \
-              -o "build/windows-${arch}/ftpgo-updater.exe" ./cmd/ftpgo-updater
             ./scripts/verify_artifacts.sh windows "$arch" "build/windows-${arch}" "$VERSION"
           done
 
@@ -322,6 +326,20 @@ jobs:
           bun install --frozen-lockfile
           bun run build:web
 
+      # resources/linux-<arch> is copied next to the executable by mygo, so the
+      # portable tar.gz (the only Linux asset that updates itself) carries the
+      # helper and mygo's own file manifest records it. Distribution packages stay
+      # manual installs.
+      - name: Stage the updater helper as a platform resource
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            mkdir -p "resources/linux-${arch}"
+            GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w" \
+              -o "resources/linux-${arch}/ftpgo-updater" ./cmd/ftpgo-updater
+            chmod +x "resources/linux-${arch}/ftpgo-updater"
+          done
+
       - name: Build Linux packages (deb, rpm, tar.gz, PKGBUILD)
         run: |
           ./node_modules/.bin/mygo build \
@@ -329,30 +347,9 @@ jobs:
             -version "$VERSION" \
             -platform "linux/amd64,linux/arm64" \
             -o build
-
-      # The portable tar.gz is the only Linux asset that updates itself, so it has
-      # to carry the helper. Distribution packages stay manual installs.
-      - name: Build the updater helper and repack the portable archive
-        run: |
-          set -euo pipefail
           for arch in amd64 arm64; do
-            dir="build/linux-${arch}"
-            [ -d "$dir" ] || continue
-            GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w" \
-              -o "$dir/ftpgo-updater" ./cmd/ftpgo-updater
-            chmod +x "$dir/ftpgo-updater"
-            ./scripts/verify_artifacts.sh linux "$arch" "$dir" "$VERSION"
-
-            archive="$(find "$dir" -maxdepth 1 -name '*.tar.gz' | head -n 1)"
-            if [ -n "$archive" ]; then
-              tmp="$(mktemp -d)"
-              tar -xzf "$archive" -C "$tmp"
-              root="$(find "$tmp" -maxdepth 1 -mindepth 1 -type d | head -n 1)"
-              cp "$dir/ftpgo-updater" "$root/"
-              chmod +x "$root/ftpgo-updater"
-              tar -czf "$archive" -C "$tmp" "$(basename "$root")"
-              rm -rf "$tmp"
-            fi
+            [ -d "build/linux-${arch}" ] || continue
+            ./scripts/verify_artifacts.sh linux "$arch" "build/linux-${arch}" "$VERSION"
           done
 
       - name: Package Linux release assets

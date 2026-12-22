@@ -10,3 +10,7 @@ ftpgo
 /tmp/
 __pycache__/
 *.pyc
+
+# Updater helpers staged into platform resource directories by CI
+resources/*/ftpgo-updater
+resources/*/ftpgo-updater.exe

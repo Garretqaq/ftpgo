@@ -48,6 +48,13 @@ case "$platform" in
     ;;
   linux)
     check_binary "${dir}/${updater_name}" "Linux updater"
+    # The portable archive is what updates itself, so it must carry the helper.
+    archive="$(find "$dir" -maxdepth 1 -name '*.tar.gz' | head -n 1)"
+    if [ -n "$archive" ]; then
+      tar -tzf "$archive" | grep -Eq '(^|/)ftpgo-updater$' \
+        || fail "portable archive $(basename "$archive") does not contain the updater"
+      echo "ok: portable archive contains the updater"
+    fi
     ;;
   windows)
     check_binary "${dir}/${updater_name}" "Windows updater"
