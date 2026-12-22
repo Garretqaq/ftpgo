@@ -14,6 +14,15 @@ func TestManifestValidateAcceptsWellFormedManifest(t *testing.T) {
 	}
 }
 
+func TestManifestAllowsMissingPublishedAt(t *testing.T) {
+	// A draft release has no publication timestamp when its manifest is built.
+	m := testManifest("release-1", "0.3.0")
+	m.PublishedAt = ""
+	if err := m.Validate(); err != nil {
+		t.Fatalf("an empty published_at must be accepted for drafts: %v", err)
+	}
+}
+
 func TestManifestValidateRejects(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -23,6 +32,7 @@ func TestManifestValidateRejects(t *testing.T) {
 		{"version", func(m *Manifest) { m.Version = "latest" }},
 		{"baseline", func(m *Manifest) { m.BaselineVersion = "" }},
 		{"published_at", func(m *Manifest) { m.PublishedAt = "2026-02-01" }},
+		{"published_at_garbage", func(m *Manifest) { m.PublishedAt = "yesterday" }},
 		{"release_url_host", func(m *Manifest) { m.ReleaseURL = "https://example.com/Garretqaq/ftpgo/releases/tag/v0.3.0" }},
 		{"release_url_path", func(m *Manifest) { m.ReleaseURL = "https://github.com/other/repo/releases/tag/v0.3.0" }},
 		{"release_url_scheme", func(m *Manifest) { m.ReleaseURL = "http://github.com/Garretqaq/ftpgo/releases/tag/v0.3.0" }},

@@ -106,7 +106,7 @@
 
 - `schema` 必须为 `1`，未知 schema 直接拒绝；
 - `version`、`baseline_version` 必须是合法 SemVer；
-- `published_at` 必须是 RFC3339；
+- `published_at` 为空时允许（draft 演练场景，发布脚本会补当前 UTC 时间）；非空时必须是 RFC3339；
 - `release_url` / `release_notes_url` 必须是 `https://github.com/Garretqaq/ftpgo/releases/...`；
 - 资产名必须是安全文件名（无路径分隔符、无 `..`、字符白名单）；
 - `install_mode` 与 `format` 必须匹配上表；

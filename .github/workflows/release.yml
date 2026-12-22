@@ -440,6 +440,15 @@ jobs:
             EXTRA_FLAGS+=(--latest)
           fi
 
+          # A draft release is invisible to `gh release view` (no tag ref yet), so
+          # a re-run would collide with it. Remove a stale draft first.
+          STALE_DRAFT="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"${TAG}\" and .draft == true) | .id" | head -n 1)"
+          if [ -n "$STALE_DRAFT" ]; then
+            echo "Removing stale draft release ${TAG}"
+            gh release delete "$TAG" --yes
+          fi
+
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md "${EXTRA_FLAGS[@]}"
             gh release upload "$TAG" release-assets/* --clobber

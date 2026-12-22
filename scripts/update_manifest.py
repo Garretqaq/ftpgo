@@ -24,6 +24,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -229,11 +230,16 @@ def build_manifest(args) -> dict:
         raise SystemExit("error: release is missing assets for " + ", ".join(missing))
 
     html_url = release.get("html_url") or f"https://github.com/Garretqaq/ftpgo/releases/tag/{args.tag}"
+    published_at = release.get("published_at") or ""
+    if not published_at:
+        # A draft release has no publication timestamp yet; record when the
+        # manifest was built so the field stays a valid RFC3339 timestamp.
+        published_at = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     return {
         "schema": SCHEMA,
         "key_id": args.key_id,
         "version": version,
-        "published_at": release.get("published_at") or "",
+        "published_at": published_at,
         "release_url": html_url,
         "release_notes_url": html_url,
         "baseline_version": args.baseline or version,

@@ -110,8 +110,12 @@ func (m *Manifest) Validate() error {
 	if _, err := ParseSemVer(m.BaselineVersion); err != nil {
 		return newErrorf(CodeManifestInvalid, "baseline_version is invalid: %v", err)
 	}
-	if _, err := time.Parse(time.RFC3339, m.PublishedAt); err != nil {
-		return newErrorf(CodeManifestInvalid, "published_at must be RFC3339").WithCause(err)
+	// A draft release has no publication timestamp yet; when present it must be
+	// RFC3339 so the UI can render it without guessing.
+	if m.PublishedAt != "" {
+		if _, err := time.Parse(time.RFC3339, m.PublishedAt); err != nil {
+			return newErrorf(CodeManifestInvalid, "published_at must be RFC3339").WithCause(err)
+		}
 	}
 	if err := ValidateReleasePageURL(m.ReleaseURL); err != nil {
 		return newErrorf(CodeManifestInvalid, "release_url: %s", messageOf(err))
