@@ -136,20 +136,32 @@ func TestVerifySignature(t *testing.T) {
 	}
 }
 
-func TestProductionKeyRingIsEmptyUntilConfigured(t *testing.T) {
+func TestProductionKeyRing(t *testing.T) {
 	ring, err := ProductionKeyRing()
 	if err != nil {
 		t.Fatalf("production key ring: %v", err)
 	}
-	// The repository ships no production private key, so no trust root can be
-	// present. This test documents the fail-closed default: maintainers paste the
-	// public key once before the first release (design Q100).
-	if _, ok := ring[KeyIDProduction]; ok {
-		t.Skip("a production public key is configured in this build")
+	// An empty key ring is the fail-closed default before the first release; once
+	// a key is configured it must be a well-formed Ed25519 key under a known id.
+	if len(ring) == 0 {
+		t.Log("no production trust root configured; release builds fail closed")
+		return
 	}
-	if len(ring) != 0 {
-		t.Fatalf("expected an empty production key ring, got %d keys", len(ring))
+	key, ok := ring[KeyIDProduction]
+	if !ok {
+		t.Fatalf("expected key id %q, got %v", KeyIDProduction, keysOf(ring))
 	}
+	if len(key) != ed25519.PublicKeySize {
+		t.Fatalf("production key has the wrong size: %d", len(key))
+	}
+}
+
+func keysOf(ring KeyRing) []string {
+	out := make([]string, 0, len(ring))
+	for id := range ring {
+		out = append(out, id)
+	}
+	return out
 }
 
 func TestKeyRingRejectsBadKeys(t *testing.T) {

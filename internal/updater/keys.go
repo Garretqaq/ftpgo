@@ -17,7 +17,9 @@ const KeyIDProduction = "release-1"
 // rotation. An empty entry means "no trust root configured": release builds then
 // fail closed and never install anything.
 var productionPublicKeys = map[string]string{
-	KeyIDProduction: "",
+	// release-1 signs v0.3.0 and later. Rotate by adding a new id and keeping the
+	// old key until every version that trusts it has been retired (design Q112).
+	KeyIDProduction: "/4NzM699CZDb19gaas2Ah/N1Nk3KlPcXqMQIjeu1AHQ=",
 }
 
 // KeyRing maps manifest key ids to trusted Ed25519 public keys. It is built from

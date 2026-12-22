@@ -344,8 +344,16 @@ OpenReleasePage()
 | `MACOS_SIGNING_IDENTITY` / `MACOS_SIGNING_CERT_P12` / `MACOS_SIGNING_CERT_PASSWORD` | Developer ID 签名 |
 | `APPLE_ID` / `APPLE_TEAM_ID` / `APPLE_APP_PASSWORD` | notarization |
 
-维护者需要在首个正式版本前把 `ftpgo-manifest pubkey` 输出的公钥粘贴到
-`internal/updater/keys.go` 的 `productionPublicKeys`；在此之前 release 构建 fail-closed（不校验私有信根 → 拒绝更新）。
+**当前信任根**（已写入 `internal/updater/keys.go`）：
+
+| key_id | 公钥指纹（SHA-256 前 16 位） | 状态 |
+| :--- | :--- | :--- |
+| `release-1` | `7b303a31ac433d04` | 自 `0.3.0` 起生效 |
+
+私钥只存在于 GitHub Actions Secret `UPDATE_SIGNING_KEY`（base64 的 32 字节 seed），
+`UPDATE_SIGNING_KEY_ID` 为 `release-1`。本地不保留私钥副本。轮换时用
+`go run ./cmd/ftpgo-manifest pubkey --key-file <新密钥>` 取新公钥，新增 key id 并保留旧 id 至少一个版本。
+在此之前或凭据缺失时，release 构建 fail-closed（无可信信根 → 拒绝更新）。
 
 测试源与生产源严格隔离：dev 构建只读本地 manifest；validation 构建使用测试密钥；release 构建只信任编译期公钥与固定仓库。
 
