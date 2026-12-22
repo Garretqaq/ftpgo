@@ -114,7 +114,8 @@
 - `sha256` 必须是 64 位小写十六进制；
 - `download_url` 必须是 GitHub Release 资产域名下的 HTTPS URL，且路径以资产名结尾；
 - 资产名唯一；`(os, arch, install_mode)` 唯一（禁止歧义）；
-- 同一平台同架构的 `manual` 资产只发布一个（发布脚本按格式优先级挑选），其余文件仅留在 Release 页面供人工下载。
+- 同一平台同架构的 `manual` 资产只发布一个（发布脚本按格式优先级挑选：macOS `dmg` → `zip`，Windows `exe` → `zip`，
+  Linux `tar.gz` → `deb` → `rpm`），其余文件仅留在 Release 页面供人工下载；macOS 磁盘镜像无论是否签名都会发布。
 
 **规范化与签名**：
 

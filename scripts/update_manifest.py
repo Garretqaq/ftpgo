@@ -120,8 +120,9 @@ AUTO_INSTALL_MODES = {"app_bundle", "nsis", "portable"}
 # never ambiguous: exactly one manual asset is published per platform/arch, picked
 # in this order. Everything else stays on the release page for humans.
 MANUAL_PREFERENCE = {
-    ("darwin", "zip"): 0,
-    ("darwin", "dmg"): 1,
+    # macOS users expect a disk image; the zip stays available on the release page.
+    ("darwin", "dmg"): 0,
+    ("darwin", "zip"): 1,
     ("windows", "exe"): 0,
     ("windows", "zip"): 1,
     ("linux", "tar.gz"): 0,
